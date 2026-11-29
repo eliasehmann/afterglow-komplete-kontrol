@@ -147,20 +147,48 @@ def test_notes_shows_overtones_only_when_asked_to_be_sensitive():
     assert set(last["careful"]) <= set(last["eager"])
 
 
-def test_pulse_flashes_on_the_beat_in_the_next_colour_and_draws_back_to_the_middle():
+def test_pulse_flashes_on_the_beat_and_draws_back_to_the_middle_in_colours_that_stay_put():
     f = music.Follower(12000, LOW, HIGH, style="pulse", specs=["red", "blue"])
     frames = []
     play(f, kicks(1.6, 0.5), each=lambda t, keys: frames.append((round(t, 2), keys)))
     by_time = dict(frames)
     first, second = by_time[0.0], by_time[0.5]
-    assert len(lit(first)) == 88 and {c for c, _l in lit(first).values()} == {"red"}
-    assert {c for c, _l in lit(second).values()} == {"blue"}  # the next colour
+    assert len(lit(first)) == 88 and {level for _c, level in lit(first).values()} == {2}
+    assert lit(first)[LOW][0] == "red" and lit(first)[HIGH][0] == "blue"  # the colours run across the keyboard
+    assert [c for c, _l in lit(second).values()] == [c for c, _l in lit(first).values()]  # and don't change with the beat
     later = by_time[0.33]
     bright = sorted(p for p, (_c, level) in lit(later).items() if level > 0)
     assert bright and bright[0] > LOW and bright[-1] < HIGH and abs((bright[0] + bright[-1]) / 2 - 64.5) <= 1
     assert lit(later)[LOW] == ("red", 0)  # the rest glows dim while music is playing
     play(f, [0.0] * 12000 * 3, each=lambda t, keys: frames.append((t, keys)))
     assert lit(frames[-1][1]) == {}  # silence: dark
+
+
+def test_the_equalizer_is_bright_where_the_music_is_and_falls_back_slowly():
+    f = music.Follower(12000, LOW, HIGH, style="eq", specs=["red", "blue"])
+    frames = []
+    play(f, tone([40, 41, 84], 0.6, overtones=(1.0,)), each=lambda _t, keys: frames.append(lit(keys)))
+    now = frames[-1]
+    bass, treble = [p for p in now if p < 60], [p for p in now if p >= 60]
+    assert bass and treble and 40 in now and 84 in now
+    assert now[84] == ("blue", 2) or now[84][1] == 2  # the strongest part is bright
+    assert all(p not in now for p in range(56, 76))  # nothing where the music has nothing
+    # whole bands light up, not single keys
+    assert {p for p in treble} == set(range(81, 85)) and len(bass) % 4 == 0
+    assert now[40][0] != now[84][0]  # the colours run across the keyboard
+    play(f, [0.0] * 3000, each=lambda _t, keys: frames.append(lit(keys)))
+    assert frames[-1] and frames[-1][84][1] < 2  # a quarter of a second later: lower, but not gone
+    play(f, [0.0] * 12000, each=lambda _t, keys: frames.append(lit(keys)))
+    assert frames[-1] == {}
+
+
+def test_the_equalizer_shows_more_of_the_quiet_parts_when_it_is_sensitive():
+    sound = tone([48], 0.6, overtones=(1.0, 0.3, 0.12, 0.05))
+    last = {}
+    for name, sensitivity in (("careful", 0.0), ("eager", 1.0)):
+        f = music.Follower(12000, LOW, HIGH, style="eq", sensitivity=sensitivity)
+        play(f, sound, each=lambda _t, keys, name=name: last.update({name: lit(keys)}))
+    assert set(last["careful"]) < set(last["eager"])
 
 
 def test_a_style_can_be_changed_while_listening():
@@ -283,7 +311,7 @@ def test_music_comes_back_after_play_and_the_page_is_told_what_there_is(heard):
     e.song_control({"action": "stop"})
     assert e.state()["mode"]["mode"] == "music" and e.state()["mode"]["style"] == "pulse" and len(opened) == 2
     info = dispatch(e, "GET", "/api/info")[1]["music"]
-    assert info["available"] is True and [s["id"] for s in info["styles"]] == ["notes", "pulse"]
+    assert info["available"] is True and [s["id"] for s in info["styles"]] == ["notes", "pulse", "eq"]
     first = info["colours"][0]
     assert first["colors"] == music.DEFAULT_COLOURS and all(h.startswith("#") for h in first["hex"])
 

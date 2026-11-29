@@ -6,7 +6,8 @@
 - **Music:** in the Windows app, the lights can follow whatever music is
   playing on the computer (a new tab in Lights). **Notes** lights every key
   when its own pitch sounds in the music; **Pulse** makes the whole keyboard
-  beat with it. Choose the colours, the sensitivity and which sound output
+  beat with it; **Equalizer** shows the spectrum, bass on the left and
+  treble on the right, brighter where the music is stronger. Choose the colours, the sensitivity and which sound output
   to listen to. The sound is only listened to, never recorded. The website
   can't hear the computer's sound, so there the tab points to the app.
 - **Songs:** open a MIDI file and practise it on the keys. The keys to play
@@ -28,7 +29,7 @@
   brings back what was showing before, a scene included.
 
 **For developers**
-- New mode `{"mode": "music", "style": "notes" | "pulse", ...}`. `music.py`
+- New mode `{"mode": "music", "style": "notes" | "pulse" | "eq", ...}`. `music.py`
   finds pitches and beats with the standard library only; `audio.py`
   captures the sound output (WASAPI loopback, needs PyAudioWPatch, which is
   now part of the `app` extra on Windows).
