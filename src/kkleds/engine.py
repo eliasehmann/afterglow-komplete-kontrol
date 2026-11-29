@@ -19,8 +19,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import audio, colors, inputs, library, midi, music, notes, scenes, share, song
 from . import buttons as btn
-from . import colors, inputs, library, midi, notes, scenes, share, song
 from .colors import ColorValue, hex_of
 from .device import DeviceError, HidDevice, MemoryDevice
 from .effects import EFFECTS
@@ -36,6 +36,7 @@ SETTINGS_FILE = Path.home() / ".kkleds" / "settings.json"
 HOLD_INTERVAL = 1.0       # re-send static looks this often, so NI software can't overwrite them
 RECONNECT_INTERVAL = 2.0  # look for an unplugged keyboard this often
 SCENE_FPS = 30.0
+MUSIC_FPS = 30.0  # following the music: how often the sound is looked at
 SONG_FPS = 60.0  # a song at tempo: often enough for a repeated note to blink
 MAX_LOOK_BYTES = 64_000  # a look is a few hundred bytes; anything huge isn't one
 PLAY_MODES = ("song", "play")  # practising: a song, or Play waiting for one ({"mode": "play"})
@@ -60,7 +61,7 @@ def value(spec) -> ColorValue:
 class Engine:
     def __init__(self, registry: Registry, profile: Optional[Profile] = None, dry_run: bool = False,
                  path: Optional[str] = None, settings_file: Optional[Path] = None, device_factory=None,
-                 play_opener=None, lock_probe=None):
+                 play_opener=None, lock_probe=None, music_opener=None):
         self.settings_file = settings_file  # None = don't remember anything (tests, CLI dry runs)
         # device_factory(registry, profile, path) -> device: lets something other than USB HID
         # provide the keyboard (the web version uses WebHID). Raises DeviceError if none.
@@ -68,6 +69,9 @@ class Engine:
         # play_opener() -> the play-along state with an open MIDI input: lets something other
         # than mido provide the notes (the web version uses Web MIDI). Raises EngineError.
         self.play_opener = play_opener
+        # music_opener(device) -> something that hears what the computer plays (audio.Listener): lets
+        # the tests provide the sound. Raises EngineError. Without one, audio.py listens (Windows only).
+        self.music_opener = music_opener
         # lock_probe() -> True while the PC's screen is locked (the desktop app passes one in).
         self.lock_probe = lock_probe
         self.now_local = datetime.now  # the time of day, for quiet hours (replaced in tests)
@@ -100,6 +104,9 @@ class Engine:
         self._fps = 30.0
         self._follow: Optional[Dict[str, Any]] = None
         self._scene: Optional[Dict[str, Any]] = None
+        # Following the music (see music.py), while the mode is "music".
+        self._music: Optional[Dict[str, Any]] = None
+        self._outputs: Optional[List[str]] = None  # the sound outputs, looked up once: it takes a moment
         self._buttons: Optional[btn.ButtonFrame] = None
         self.strip_mode: Dict[str, Any] = {"mode": "static"}
         self._meter = (0, 0.0)
@@ -247,6 +254,7 @@ class Engine:
                 self._save_settings()
             self._close_follow()
             self._close_play()
+            self._stop_music()
             if self.dev is not None:
                 self.dev.close()
                 self.dev = None
@@ -255,6 +263,8 @@ class Engine:
     def set_mode(self, spec: Dict[str, Any]) -> None:
         with self.lock:
             self._apply_mode(dict(spec))
+            if self.mode.get("mode") != "music":
+                self._stop_music()  # stop listening to the computer's sound straight away
             self._shuffle_at = None  # chosen by hand: shuffle waits a full interval again
             self._push_now()
 
@@ -273,6 +283,9 @@ class Engine:
         self._dirty = True
         if m in PLAY_MODES and self.mode.get("mode") not in PLAY_MODES:
             self._before_play = self.mode
+        if m == "music":
+            self._start_music(spec)
+            return
         if m == "scene":
             self._right_notes = None
             self._start_scene(spec)
@@ -575,6 +588,106 @@ class Engine:
         else:
             self.import_preset(name, dict(item["data"], name=name))
         return {"kind": item["kind"], "name": name}
+
+    # ------------------------------------------------------------------ following the music (see music.py)
+    def _open_music(self, device: Optional[str]):
+        return self.music_opener(device) if self.music_opener is not None else audio.open_loopback(device)
+
+    def _start_music(self, spec: Dict[str, Any]) -> None:
+        """{"mode": "music", "style": "notes"}: the lights follow what the computer is playing.
+
+        "style": "notes" (every key lights up when its own pitch sounds) or "pulse" (the keyboard
+                 beats with the music)
+        "colors": ["blue", "magenta"]  across the keyboard for notes, one per beat for pulse
+        "sensitivity": 0..1  how easily a key lights up, or a beat counts (0.5 if left out)
+        "device": "Speakers"  the sound output to listen to; leave out for the one Windows plays on
+        """
+        p = self.profile
+        if p.light_guide is None:
+            raise EngineError(f"{p.name} has no light guide")
+        style = spec.get("style", "notes")
+        if style not in music.STYLES:
+            raise EngineError(f"unknown style {style!r}; choose from: {', '.join(music.STYLES)}")
+        specs = list(spec.get("colors") or music.DEFAULT_COLOURS)
+        music.palette(specs, 0)  # validates, before anything is opened or changed
+        try:
+            sensitivity = max(0.0, min(1.0, float(spec.get("sensitivity", 0.5))))
+        except (TypeError, ValueError):
+            raise EngineError("sensitivity is a number from 0 to 1") from None
+        device = spec.get("device") or None
+        if device is not None and not isinstance(device, str):
+            raise EngineError("device is the name of a sound output")
+        current, keyboard = self._music, (p.lowest_note, p.highest_note)
+        if (current is None or current["device"] != device or current["keyboard"] != keyboard
+                or not current["listener"].alive):
+            listener = self._open_music(device)  # raises a friendly error where the sound can't be heard
+            try:
+                follower = music.Follower(listener.rate, *keyboard, style, specs, sensitivity)
+            except ValueError:
+                listener.close()
+                raise
+            self._stop_music()
+            current = {"listener": listener, "follower": follower, "device": device, "keyboard": keyboard,
+                       "last": None, "heard": None, "retry": 0.0}
+        else:
+            current["follower"].configure(style, specs, sensitivity)
+        self._close_follow()
+        self._gen = self._scene = self._song = None
+        self._right_notes = None
+        self._music = current
+        self.mode = {"mode": "music", "style": style, "colors": specs, "sensitivity": sensitivity, "device": device}
+
+    def _stop_music(self) -> None:
+        current, self._music = self._music, None
+        if current is not None:
+            try:
+                current["listener"].close()
+            except Exception:
+                pass  # the sound output went away: nothing left to close
+
+    def _music_tick(self, now: float) -> List[ColorValue]:
+        m = self._music
+        dt = 0.0 if m["last"] is None else min(0.25, now - m["last"])
+        m["last"] = now
+        listener, follower = m["listener"], m["follower"]
+        try:
+            samples = listener.read()
+        except Exception:
+            samples = []
+        if samples:
+            follower.feed(samples)
+            m["heard"] = now
+        else:
+            # A silent sound output delivers nothing at all: tell the analysis that time went by.
+            if m["heard"] is None or now - m["heard"] > 0.1:
+                follower.quiet(dt)
+            # The output was unplugged or switched off: try to listen again every couple of seconds.
+            if not listener.alive and now >= m["retry"]:
+                m["retry"] = now + 2.0
+                try:
+                    fresh = self._open_music(m["device"])
+                except ValueError:
+                    fresh = None
+                if fresh is not None and fresh.rate == listener.rate:
+                    try:
+                        listener.close()
+                    except Exception:
+                        pass
+                    m["listener"] = fresh
+                elif fresh is not None:
+                    fresh.close()
+        return follower.render(dt)
+
+    def _music_info(self) -> Dict[str, Any]:
+        if self._outputs is None:
+            self._outputs = audio.outputs() if self.music_opener is None else []
+        return {
+            "available": self.music_opener is not None or audio.available(),
+            "styles": [{"id": i, "name": name, "about": about} for i, (name, about) in music.STYLES.items()],
+            "colours": [{"id": i, "name": name, "colors": specs, "hex": [hex_of(value(s)) for s in specs]}
+                        for i, (name, specs) in music.COLOUR_SETS.items()],
+            "outputs": self._outputs,
+        }
 
     def _scene_tick(self, now: float) -> List[ColorValue]:
         s = self._scene
@@ -1180,6 +1293,8 @@ class Engine:
                 return 1.0 / SONG_FPS
             if self._scene is not None:
                 return 1.0 / SCENE_FPS
+            if self._music is not None:
+                return 1.0 / MUSIC_FPS
             if self._gen is not None:
                 return 1.0 / self._fps
             if self.strip_mode.get("mode") in ("mirror", "meter"):
@@ -1191,6 +1306,11 @@ class Engine:
         frame rate even when the loop runs faster for play-along."""
         if self._song is not None:
             return self._song_tick(now)
+        if self._music is not None:
+            if self._base_cache is None or now - self._base_t >= 1.0 / MUSIC_FPS:
+                self._base_cache = self._music_tick(now)
+                self._base_t = now
+            return self._base_cache
         if self._scene is not None or self._gen is not None:
             fps = SCENE_FPS if self._scene is not None else self._fps
             if self._base_cache is None or now - self._base_t >= 1.0 / fps:
@@ -1204,6 +1324,8 @@ class Engine:
     def _tick(self, now: float) -> None:
         if self._play is not None and self._song is None and not self.play["enabled"]:
             self._close_play()  # it was only open for a song, and that is over
+        if self._music is not None and self.mode.get("mode") != "music":
+            self._stop_music()  # something else is showing: stop listening to the computer's sound
         base = self._base_keys(now)
         self.keys = self._play_tick(base, now) if self._play is not None else list(base)
         buttons = self._compose_buttons(self.keys, now)
@@ -1326,6 +1448,9 @@ class Engine:
                 "strip": self.strip_mode,
                 "song": dict(self._song["player"].state(), name=self._song["name"],
                              hears=self._play is not None) if self._song else None,
+                # following the music: what is listened to, and how loud it is right now (0 = silence)
+                "music": {"output": self._music["listener"].name,
+                          "level": round(self._music["follower"].analyser.loudness, 2)} if self._music else None,
                 "auto": {
                     "sleep_left": None if self._sleep_at is None else max(0, round(self._sleep_at - time.monotonic())),
                     "lock_off": self.auto["lock_off"], "lock_supported": self.lock_probe is not None,
@@ -1392,6 +1517,7 @@ class Engine:
                 "strip_modes": list(STRIP_MODES),
                 "presets": [dict(pr, swatch=self._preset_swatch(pr["name"])) for pr in list_presets()],
                 "songs": self._songs_info(),
+                "music": self._music_info(),
                 "song_speed": list(SONG_SPEED),
                 "midi_ports": midi.input_names(),
             }

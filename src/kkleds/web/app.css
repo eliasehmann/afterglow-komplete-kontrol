@@ -100,6 +100,13 @@ input[type=range] { width: 200px; accent-color: var(--accent); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { color: var(--muted); }
 .chips button.on { border-color: var(--accent); color: var(--text); }
+/* following the music */
+#musicer .lbl:not(.auto) { width: 86px; }
+.chips .band { display: inline-block; width: 40px; height: 12px; margin-right: 8px; border-radius: 6px; vertical-align: -1px; }
+.meter { width: 140px; height: 8px; border-radius: 4px; background: var(--surface2); border: 1px solid var(--line); overflow: hidden; }
+.meter i { display: block; width: 0; height: 100%; background: var(--accent); transition: width .12s; }
+#mIntro, #mNeedsApp { margin: 0 0 14px; font-size: 13px; }
+.tile.unavailable { opacity: .5; }
 /* while a song is practised, the drawing's keys can be played with the mouse or a finger */
 .stage.playable .keys div { cursor: pointer; }
 /* a song's notes, falling onto the keys they are played with (drawn by app.js) */

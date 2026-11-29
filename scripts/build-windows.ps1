@@ -32,6 +32,7 @@ New-Item -ItemType Directory -Force build | Out-Null
     --collect-data kkleds `
     --hidden-import mido.backends.rtmidi `
     --hidden-import pystray._win32 `
+    --hidden-import pyaudiowpatch `
     packaging\afterglow.py
 if ($LASTEXITCODE) { throw "PyInstaller failed." }
 

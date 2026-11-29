@@ -77,6 +77,7 @@ hosting.
 | `layout.py`, `buttons.py` | painting keys, buttons and the touch strip |
 | `scenes.py`, `effects.py` | ambient scenes (with dithering) and simple animations |
 | `engine.py` | keeps the keyboard connected and runs the current mode, play-along and settings |
+| `music.py`, `audio.py` | the lights that follow the music: finding pitches and beats in sound (standard library only), and hearing what the computer plays (Windows, through PyAudioWPatch) |
 | `song.py`, `songs/*.json` | practising a song: reads MIDI files (no extra library), decides which notes to light and whether a pressed key is right; the built-in songs |
 | `library.py`, `previews.py` | saved looks, scenes and songs on disk; the live tile previews |
 | `inputs.py` | the keyboard's own buttons as shortcuts, and the probe that maps them |

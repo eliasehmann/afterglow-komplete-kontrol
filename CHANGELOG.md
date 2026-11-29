@@ -3,6 +3,12 @@
 ## Unreleased
 
 **New**
+- **Music:** in the Windows app, the lights can follow whatever music is
+  playing on the computer (a new tab in Lights). **Notes** lights every key
+  when its own pitch sounds in the music; **Pulse** makes the whole keyboard
+  beat with it. Choose the colours, the sensitivity and which sound output
+  to listen to. The sound is only listened to, never recorded. The website
+  can't hear the computer's sound, so there the tab points to the app.
 - **Songs:** open a MIDI file and practise it on the keys. The keys to play
   light up; the song waits until you have played them, or runs at its tempo,
   slowed down if you like. Right notes light up green, wrong notes red.
@@ -22,6 +28,10 @@
   brings back what was showing before, a scene included.
 
 **For developers**
+- New mode `{"mode": "music", "style": "notes" | "pulse", ...}`. `music.py`
+  finds pitches and beats with the standard library only; `audio.py`
+  captures the sound output (WASAPI loopback, needs PyAudioWPatch, which is
+  now part of the `app` extra on Windows).
 - `song.py` reads MIDI files with the standard library only (so it runs in
   the browser) and follows along with a song. New mode
   `{"mode": "song", "name": ...}`; the files live in `~/.kkleds/songs/`.
