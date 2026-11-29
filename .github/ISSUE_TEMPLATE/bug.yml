@@ -39,7 +39,7 @@ body:
     attributes:
       label: Afterglow version
       description: Shown at the bottom of the page.
-      placeholder: "1.2.0"
+      placeholder: "1.3.0"
   - type: checkboxes
     id: other
     attributes:

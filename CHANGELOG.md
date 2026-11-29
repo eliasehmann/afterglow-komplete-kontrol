@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 **New**
 - **Music:** in the Windows app, the lights can follow whatever music is
