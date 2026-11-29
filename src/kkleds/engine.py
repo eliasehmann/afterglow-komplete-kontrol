@@ -596,9 +596,9 @@ class Engine:
     def _start_music(self, spec: Dict[str, Any]) -> None:
         """{"mode": "music", "style": "notes"}: the lights follow what the computer is playing.
 
-        "style": "notes" (every key lights up when its own pitch sounds) or "pulse" (the keyboard
-                 beats with the music)
-        "colors": ["blue", "magenta"]  across the keyboard for notes, one per beat for pulse
+        "style": "notes" (every key lights up when its own pitch sounds), "pulse" (the keyboard
+                 beats with the music) or "eq" (the spectrum: bass on the left, treble on the right)
+        "colors": ["blue", "magenta"]  they run across the keyboard, from the low keys to the high ones
         "sensitivity": 0..1  how easily a key lights up, or a beat counts (0.5 if left out)
         "device": "Speakers"  the sound output to listen to; leave out for the one Windows plays on
         """

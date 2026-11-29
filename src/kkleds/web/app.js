@@ -1028,11 +1028,12 @@ function renderSong(st) {
 // The engine listens and lights the keys (music.py). Here: the styles as tiles, and what can be chosen for them.
 const musicOpt = { style: "notes", colors: null, sensitivity: 0.5, device: null };
 let musicSeen = "", sensTimer = null;
-const SENS_HINT = { notes: "How easily a key lights up", pulse: "How easily a beat counts" };
+const SENS_HINT = { notes: "How easily a key lights up", pulse: "How easily a beat counts", eq: "How much the quieter parts light up" };
 function musicSwatch(style) {  // a still picture of the style for its tile
   const hex = info.music.colours[0].hex, n = PREVIEW_LEDS;
   const across = i => hex[Math.min(hex.length - 1, Math.floor(i / n * hex.length))];
-  if (style === "pulse") return Array.from({ length: n }, (_x, i) => (Math.abs(i - (n - 1) / 2) < n / 4 ? hex[1 % hex.length] : "#000000"));
+  if (style === "pulse") return Array.from({ length: n }, (_x, i) => (Math.abs(i - (n - 1) / 2) < n / 4 ? across(i) : "#000000"));
+  if (style === "eq") return Array.from({ length: n }, (_x, i) => ([0, 1, 2, 3, 6, 7, 8, 12, 13, 16, 20, 21, 22].includes(i) ? across(i) : "#000000"));
   return Array.from({ length: n }, (_x, i) => ([2, 5, 6, 11, 14, 15, 19, 24].includes(i) ? across(i) : "#000000"));
 }
 function buildMusic() {

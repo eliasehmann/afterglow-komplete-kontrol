@@ -27,8 +27,9 @@ from .errors import EngineError
 STYLES = {
     "notes": ("Notes", "Every key lights up when its own pitch sounds in the music"),
     "pulse": ("Pulse", "The whole keyboard beats with the music"),
+    "eq": ("Equalizer", "Bass on the left, treble on the right: brighter where the music is stronger"),
 }
-# Colour sets to choose from: across the keyboard for Notes, one per beat for Pulse.
+# Colour sets to choose from. In every style the colours run across the keyboard, from the low keys to the high ones.
 COLOUR_SETS = {
     "aurora": ("Aurora", ["blue", "violet", "magenta", "orange"]),
     "fire": ("Fire", ["red", "orange", "warm_yellow"]),
@@ -215,34 +216,58 @@ class Notes:
 
 
 class Pulse:
-    """The whole keyboard flashes on every beat, in the next colour, and the flash draws
-    back to the middle. Between beats the keys glow dim while music is playing."""
+    """The whole keyboard flashes on every beat and the flash draws back to the middle.
+    Between beats the keys glow dim while music is playing. The colours stay where they are."""
 
     FALL = 0.45  # seconds a flash lasts
 
     def __init__(self, count: int, specs: Sequence) -> None:
-        self.colours = palette(specs, 0)
+        self.colours = colors.gradient(palette(specs, 0), count)
         self.count = count
-        self.which = -1
         self.flash = 0.0
 
     def render(self, a: Analyser, dt: float, sensitivity: float) -> List[ColorValue]:
-        if a.beat:
-            self.which = (self.which + 1) % len(self.colours)
-            self.flash = 1.0
-        else:
-            self.flash = max(0.0, self.flash - dt / self.FALL)
-        colour = self.colours[max(0, self.which)]
-        rest = colors.fade(colour, 0.2) if a.loudness > 0.05 else colors.OFF
+        self.flash = 1.0 if a.beat else max(0.0, self.flash - dt / self.FALL)
+        resting = 0.2 if a.loudness > 0.05 else 0.0
         if self.flash <= 0.0:
-            return [rest] * self.count
+            return [colors.fade(c, resting) for c in self.colours]
         # the first moment everything is bright; then the bright part shrinks towards the middle
         middle, reach = (self.count - 1) / 2, (self.count / 2 + 1) * min(1.0, self.flash * 1.6)
-        lit = colors.fade(colour, 0.5 + self.flash)
-        return [lit if abs(k - middle) <= reach else rest for k in range(self.count)]
+        strength = 0.5 + self.flash
+        return [colors.fade(c, strength if abs(k - middle) <= reach else resting) for k, c in enumerate(self.colours)]
 
 
-RENDERERS = {"notes": Notes, "pulse": Pulse}
+class Equalizer:
+    """The spectrum of the music along the keyboard: bass on the left, treble on the right. The keys
+    are taken together in small bands; a band is brighter the stronger the music is there, jumps up
+    at once and falls back slowly."""
+
+    BAND = 4     # keys in a band
+    FALL = 0.4   # seconds a band takes to fall from bright to dark
+
+    def __init__(self, count: int, specs: Sequence) -> None:
+        self.colours = colors.gradient(palette(specs, 0), count)
+        self.count = count
+        self.bands = [range(start, min(count, start + self.BAND)) for start in range(0, count, self.BAND)]
+        self.height = [0.0] * len(self.bands)
+
+    def render(self, a: Analyser, dt: float, sensitivity: float) -> List[ColorValue]:
+        # Quieter parts of the spectrum are lifted (the more, the higher the sensitivity), or only the
+        # loudest band would ever be lit.
+        lift, gain = 0.85 - 0.5 * sensitivity, 0.8 + 0.6 * sensitivity
+        levels, fall = a.levels, dt / self.FALL
+        keys: List[ColorValue] = [colors.OFF] * self.count
+        for b, band in enumerate(self.bands):
+            strongest = max(levels[k] for k in band)
+            target = min(1.0, gain * strongest ** lift) if strongest > 0.02 else 0.0
+            height = self.height[b] = max(target, self.height[b] - fall)
+            if height > 0.12:
+                for k in band:
+                    keys[k] = colors.fade(self.colours[k], height)
+        return keys
+
+
+RENDERERS = {"notes": Notes, "pulse": Pulse, "eq": Equalizer}
 
 
 def sharpness(sensitivity: float) -> float:
