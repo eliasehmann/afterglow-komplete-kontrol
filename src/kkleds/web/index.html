@@ -60,6 +60,7 @@
       <button role="tab" id="tab-looks" data-tab="looks" aria-controls="view-looks">Looks</button>
       <button role="tab" id="tab-paint" data-tab="paint" aria-controls="view-paint">Paint</button>
       <button role="tab" id="tab-scale" data-tab="scale" aria-controls="view-scale">Scale guide</button>
+      <button role="tab" id="tab-music" data-tab="music" aria-controls="view-music">Music</button>
     </div>
     <span class="spacer"></span>
     <label class="ctl" id="speedCtl">Speed <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1"></label>
@@ -118,6 +119,20 @@
         <button class="switch" id="sCheck" role="switch" aria-checked="false"><span class="tg"></span>Check what I play</button>
         <span class="hint">Right notes light up green, wrong notes red. Uses “Light up what I play”.</span></div>
     </section>
+  </section>
+
+  <section class="view" id="view-music" role="tabpanel" aria-labelledby="tab-music" hidden>
+    <section class="editor" id="musicer">
+      <div class="row"><span class="title" id="mTitle"></span><span class="live" id="mStatus" role="status"></span><span class="spacer"></span>
+        <span class="meter" id="mMeter" title="How loud the music is right now"><i></i></span></div>
+      <div class="row"><span class="lbl">Colours</span><div class="chips" id="mColours"></div></div>
+      <div class="row"><label class="lbl" for="mSens">Sensitivity</label><input type="range" id="mSens" min="0" max="1" step="0.05" value="0.5">
+        <span class="hint" id="mSensHint"></span></div>
+      <div class="row"><label class="lbl" for="mOut">Listen to</label><select id="mOut"></select></div>
+    </section>
+    <p class="hint" id="mIntro">Play any music on this computer, then pick how the keys should follow it.</p>
+    <p class="hint" id="mNeedsApp" hidden><span id="mWhy"></span> <button class="small" id="mGetApp" hidden>Get the Windows app</button></p>
+    <div class="grid" id="musics"></div>
   </section>
 
   <section class="view" id="view-songs" role="tabpanel" aria-labelledby="tab-songs" hidden>

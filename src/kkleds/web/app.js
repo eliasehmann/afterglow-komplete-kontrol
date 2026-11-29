@@ -1024,6 +1024,65 @@ function renderSong(st) {
   $("#gPlay").textContent = s.playing ? "Pause" : s.finished ? "Play again" : "Play";
   $("#gRestart").classList.toggle("primary", s.wait && s.finished);  // the one thing left to do
 }
+// ------------------------------------------------------------------ music: the lights follow what the computer plays
+// The engine listens and lights the keys (music.py). Here: the styles as tiles, and what can be chosen for them.
+const musicOpt = { style: "notes", colors: null, sensitivity: 0.5, device: null };
+let musicSeen = "", sensTimer = null;
+const SENS_HINT = { notes: "How easily a key lights up", pulse: "How easily a beat counts" };
+function musicSwatch(style) {  // a still picture of the style for its tile
+  const hex = info.music.colours[0].hex, n = PREVIEW_LEDS;
+  const across = i => hex[Math.min(hex.length - 1, Math.floor(i / n * hex.length))];
+  if (style === "pulse") return Array.from({ length: n }, (_x, i) => (Math.abs(i - (n - 1) / 2) < n / 4 ? hex[1 % hex.length] : "#000000"));
+  return Array.from({ length: n }, (_x, i) => ([2, 5, 6, 11, 14, 15, 19, 24].includes(i) ? across(i) : "#000000"));
+}
+function buildMusic() {
+  const m = info.music, grid = $("#musics"); grid.innerHTML = "";
+  $("#mIntro").hidden = !m.available; $("#mNeedsApp").hidden = m.available;
+  $("#mWhy").textContent = WEB ? "A website can't hear what the computer is playing. Following the music is in the Windows app."
+                               : "Following the music isn't available on this computer: it needs Windows.";
+  $("#mGetApp").hidden = !WEB;
+  m.styles.forEach(s => {
+    const t = tile(s.name, s.about, musicSwatch(s.id), () => startMusic(s.id));
+    t.dataset.music = s.id; t.classList.toggle("unavailable", !m.available); t.firstElementChild.disabled = !m.available;
+    grid.appendChild(t);
+  });
+  const box = $("#mColours"); box.innerHTML = "";
+  m.colours.forEach(c => {
+    const b = el("button", "small", { set: c.id }); b.type = "button"; b.setAttribute("role", "radio");
+    const band = el("span", "band"); band.style.background = c.hex.length > 1 ? `linear-gradient(90deg, ${c.hex.join(", ")})` : c.hex[0];
+    b.append(band, c.name);
+    b.onclick = () => { musicOpt.colors = c.colors; markMusic(); applyMusic(); };
+    box.appendChild(b);
+  });
+  $("#mOut").innerHTML = `<option value="">Whatever Windows plays on</option>` + m.outputs.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
+  musicSeen = "";
+}
+function markMusic() {
+  const now = JSON.stringify(musicOpt.colors || info.music.colours[0].colors);
+  $$("#mColours button").forEach(b => setOn(b, JSON.stringify(info.music.colours.find(c => c.id === b.dataset.set).colors) === now));
+  $("#mSensHint").textContent = SENS_HINT[musicOpt.style] || "";
+}
+function applyMusic() { return post("/api/mode", { mode: "music", ...musicOpt }); }
+function startMusic(style) { musicOpt.style = style; return applyMusic(); }
+function renderMusic(st) {
+  const m = st.mode, on = m.mode === "music";
+  $("#musicer").classList.toggle("open", on);
+  $$("#musics .tile[data-music]").forEach(t => mark(t, on && t.dataset.music === m.style));
+  if (!on) { musicSeen = ""; return; }
+  const seen = JSON.stringify(m);
+  if (seen !== musicSeen) {  // take over what the engine is doing (at start, or when it was changed elsewhere)
+    musicSeen = seen;
+    Object.assign(musicOpt, { style: m.style, colors: m.colors, device: m.device });
+    if (!sensTimer) { musicOpt.sensitivity = m.sensitivity; $("#mSens").value = m.sensitivity; }  // not while the slider is moved
+    $("#mOut").value = m.device || "";
+    markMusic();
+  }
+  const style = info.music.styles.find(s => s.id === m.style), level = st.music ? st.music.level : 0;
+  $("#mTitle").textContent = style ? style.name : m.style;
+  $("#mStatus").textContent = !st.music ? "" : `Listening to ${st.music.output}` + (level > 0 ? "" : " · nothing is playing");
+  $("#mMeter").firstElementChild.style.width = Math.round(level * 100) + "%";
+}
+
 // The falling notes: the song's notes come down a strip above the drawing, each onto the key it is
 // played with, and reach the bottom line when they are due. The engine says where the song is
 // eight times a second; between two answers the strip moves on by itself.
@@ -1139,10 +1198,10 @@ function releaseKey() {
 // ------------------------------------------------------------------ tabs
 // Two modes. Lights: what the keyboard shows (the tabs). Play: practising a song, which is the "songs" tab
 // without a tab of its own; there the song marks the keys you press, so "Light up what I play" is put away.
-const TABS = ["scenes", "looks", "paint", "scale", "songs"];
+const TABS = ["scenes", "looks", "paint", "scale", "music", "songs"];
 const LIGHT_TABS = TABS.filter(t => t !== "songs");
 let lightsTab = "scenes";  // where Lights was left
-const TAB_OF_MODE = { scene: "scenes", preset: "looks", custom: "paint", scale: "scale", song: "songs", play: "songs" };
+const TAB_OF_MODE = { scene: "scenes", preset: "looks", custom: "paint", scale: "scale", music: "music", song: "songs", play: "songs" };
 let tab = "scenes";
 function showTab(name, focus) {
   tab = TABS.includes(name) ? name : "scenes";
@@ -1218,6 +1277,7 @@ function labelOf(m) {
   if (m.mode === "preset") { const p = info && info.presets.find(x => x.name === m.name); return p ? p.title : m.name; }
   if (m.mode === "custom") return "Your painting";
   if (m.mode === "song") return m.title;
+  if (m.mode === "music") { const s = info && info.music.styles.find(x => x.id === m.style); return "Music: " + (s ? s.name : m.style); }
   if (m.mode === "layers") return m.name || "A shared look";
   if (m.mode === "scale" && m.chord) return `${m.root} ${CHORD_LABEL[m.chord] || m.chord} chord`;
   if (m.mode === "scale") return `${m.root} ${SCALE_LABEL[m.scale] || m.scale} scale`;
@@ -1271,6 +1331,7 @@ function render(st) {
   $$("#tabs [role=tab]").forEach(b => b.classList.toggle("live", TAB_OF_MODE[m.mode] === b.dataset.tab));
   markTimers();
   renderSong(st);
+  renderMusic(st);
   // Brightness belongs to everything; Speed only means something while a scene plays.
   if (st.brightness && st.brightness !== brightness) { brightness = st.brightness; markBrightness(); }
   $("#speedCtl").hidden = m.mode !== "scene";
@@ -1286,7 +1347,7 @@ function render(st) {
 
 async function loadInfo() {
   info = await (await fetch("/api/info")).json();
-  buildStage(); buildTiles(); buildEditor(); renderEditor(); buildPainter(); buildScaler(); buildSongs();
+  buildStage(); buildTiles(); buildEditor(); renderEditor(); buildPainter(); buildScaler(); buildSongs(); buildMusic();
   $("#version").textContent = `Afterglow ${info.version}`;
   if (state) render(state);
 }
@@ -1392,6 +1453,12 @@ $("#gPlace").oninput = () => { placing = true; };
 $("#gPlace").onchange = async e => { await post("/api/song", { action: "seek", position: +e.target.value }); placing = false; };
 $("#gPlay").onclick = () => post("/api/song", { action: songNow() && songNow().playing ? "pause" : "play" });
 $("#gRestart").onclick = () => post("/api/song", { action: "restart" });
+$("#mSens").oninput = e => {  // while it is dragged: often enough to hear the difference, not with every pixel
+  musicOpt.sensitivity = +e.target.value;
+  clearTimeout(sensTimer); sensTimer = setTimeout(() => { sensTimer = null; applyMusic(); }, 120);
+};
+$("#mOut").onchange = e => { musicOpt.device = e.target.value || null; applyMusic(); };
+$("#mGetApp").onclick = getApp;
 $("#gStop").onclick = () => post("/api/mode", { mode: "play" });  // back to the list of songs
 $("#gMore").onclick = $("#gLess").onclick = () => {
   songMore = !songMore; renderSong(state);
