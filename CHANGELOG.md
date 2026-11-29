@@ -13,11 +13,21 @@
   unless you switch it on: on the keys, "now" and "next" are easy to mix up).
   Three short songs are built in. It works on the website too, and without a
   keyboard the keys of the drawing can be clicked.
+- **Lights and Play:** the page has two modes now, switched at the top. Lights
+  is everything the keyboard shows (scenes, looks, painting, the scale
+  guide). Play is for practising a song: the scene or look stops and every
+  key is white until you start a song. There the song marks the keys you
+  press, so "Light up what I play" and its effects are put away, and your
+  setting for them is left as it was. Going back to Lights ends the song and
+  brings back what was showing before, a scene included.
 
 **For developers**
 - `song.py` reads MIDI files with the standard library only (so it runs in
   the browser) and follows along with a song. New mode
   `{"mode": "song", "name": ...}`; the files live in `~/.kkleds/songs/`.
+- New mode `{"mode": "play"}`: Play without a song (every key white).
+  `POST /api/song` with `"stop"` leaves Play. A song opens the MIDI input
+  for itself; `state()["song"]["hears"]` says whether it could.
 - `GET /api/song/notes` gives the notes that are practised, for the falling
   notes; `POST /api/song` pauses, restarts and moves around in the song.
 

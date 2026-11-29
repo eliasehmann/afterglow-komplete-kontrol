@@ -108,6 +108,9 @@ input[type=range] { width: 200px; accent-color: var(--accent); }
 /* Practising: only the keys, with what to do above them and the controls below */
 .stage.playable .panel, .stage.playable .side { display: none; }
 .hud, .transport { display: none; }
+/* Play: no scenes or looks to choose, and pressed keys are marked by the song, not by "Light up what I play" */
+.playmode #playBtn, .playmode #playOpts, .playmode #tabs, .playmode #speedCtl { display: none; }
+.modes button { padding: 5px 18px; font-weight: 600; }
 .stage.playable .hud { display: block; margin: -4px 0 14px; }
 .hudtop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .hud .title { font-size: 17px; font-weight: 700; }

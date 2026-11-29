@@ -12,6 +12,7 @@ from kkleds import buttons as btn
 from kkleds import colors, inputs, library, profile, song
 from kkleds.api import dispatch
 from kkleds.engine import Engine
+from kkleds.errors import EngineError
 
 REG = profile.load_registry()
 BLUE, ORANGE = "blue", "orange"  # left hand, right hand
@@ -24,6 +25,8 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "USER_SCENES", tmp_path / "scenes")
     monkeypatch.setattr(library, "USER_SONGS", tmp_path / "songs")
     monkeypatch.setattr(inputs, "USER_DIR", tmp_path / "inputs")
+    # a song opens the MIDI input by itself: never the real one of the computer the tests run on
+    monkeypatch.setattr(Engine, "_open_play", lambda self: no_midi())
 
 
 # ---- building MIDI files by hand ------------------------------------------------
@@ -316,13 +319,18 @@ class FakeMsg:
 class FakePort:
     def __init__(self):
         self.queue = []
+        self.closed = False
 
     def iter_pending(self):
         q, self.queue = self.queue, []
         return iter(q)
 
     def close(self):
-        pass
+        self.closed = True
+
+
+def no_midi():
+    raise EngineError("no MIDI input in the tests")
 
 
 @pytest.fixture
@@ -575,3 +583,79 @@ def test_the_lights_show_only_the_notes_to_play_unless_the_next_ones_are_asked_f
     eng.song_control({"action": "restart"})
     tick(eng)
     assert lit(eng.keys) == {}
+
+
+def test_a_song_hears_the_keyboard_by_itself_and_marks_keys_its_own_way(eng, monkeypatch):
+    port = FakePort()
+    monkeypatch.setattr(eng, "_open_play", lambda: {"port": port, "name": "Fake MIDI", "lit": {},
+                                                    "sustained": set(), "pedal": False})
+    eng.set_play({"enabled": False, "style": "ripple", "color": "cyan"})
+    eng.set_mode({"mode": "song", "name": "twinkle-twinkle"})
+    st = eng.state()
+    assert st["song"]["hears"] is True and st["play"]["enabled"] is False  # "Light up what I play" stays as it was
+    press(port, 60)
+    tick(eng)
+    assert lit(eng.keys) == {60: ("green", 2)} and eng.state()["song"]["right"] == 1  # marked, and no ripple beside it
+    eng.set_play({"enabled": False})  # switching it off again doesn't make the song deaf
+    port.queue.append(FakeMsg("note_off", note=60, velocity=0))
+    press(port, 61)
+    tick(eng)
+    assert eng.state()["song"]["wrong"] == 1
+    eng.song_control({"action": "stop"})
+    tick(eng)
+    assert port.closed and eng.state()["play"]["enabled"] is False  # it was only open for the song
+
+
+@pytest.mark.parametrize("failure", [EngineError("no MIDI input found"), RuntimeError("no MIDI system on this computer")])
+def test_a_song_without_a_keyboard_to_hear_still_starts(eng, monkeypatch, failure):
+    def broken():
+        raise failure
+    monkeypatch.setattr(eng, "_open_play", broken)
+    eng.set_mode({"mode": "song", "name": "twinkle-twinkle"})
+    st = eng.state()
+    assert st["song"]["hears"] is False and st["play"]["error"] is None
+    eng.song_key(60, True)
+    assert eng.state()["song"]["right"] == 1
+
+
+def test_light_up_what_i_play_stays_on_after_a_song_but_without_its_effects_during_it(played):
+    e, port = played  # style "trail"
+    e.set_mode({"mode": "song", "name": "twinkle-twinkle"})
+    press(port, 60)
+    tick(e)
+    port.queue.append(FakeMsg("note_off", note=60, velocity=0))
+    tick(e)
+    assert lit(e.keys) == {60: (ORANGE, 2)}  # released: no green trail left behind, only the next C4
+    e.song_control({"action": "stop"})
+    tick(e)
+    assert e.state()["play"]["enabled"] is True and not port.closed
+
+
+def test_play_stops_the_scene_and_lights_brings_it_back(eng, tmp_path):
+    eng.set_mode({"mode": "scene", "scene": "fire"})
+    eng.set_mode({"mode": "play"})
+    tick(eng)
+    assert eng.state()["mode"] == {"mode": "play"} and eng.state()["song"] is None
+    assert set(lit(eng.keys).values()) == {("white", 2)} and len(lit(eng.keys)) == 88  # every key white, nothing moves
+    eng.set_mode({"mode": "song", "name": "twinkle-twinkle"})
+    tick(eng)
+    assert lit(eng.keys) == {60: (ORANGE, 2)}
+    eng.set_mode({"mode": "play"})  # the song is closed: back to waiting for one
+    tick(eng)
+    assert len(lit(eng.keys)) == 88
+    eng.song_control({"action": "stop"})  # leaving Play
+    assert eng.state()["mode"]["mode"] == "scene" and eng.state()["mode"]["scene"] == "fire"
+    with pytest.raises(ValueError):
+        eng.song_control({"action": "pause"})  # no song to pause
+
+
+def test_play_is_not_what_comes_back_after_a_restart(tmp_path):
+    settings = tmp_path / "settings.json"
+    e = Engine(REG, REG.get("s88-mk2"), dry_run=True, settings_file=settings)
+    e.set_mode({"mode": "scene", "scene": "ocean"})
+    e.set_mode({"mode": "play"})
+    e._save_settings()
+    e.close()
+    again = Engine(REG, REG.get("s88-mk2"), dry_run=True, settings_file=settings)
+    assert again.state()["mode"]["scene"] == "ocean"
+    again.close()

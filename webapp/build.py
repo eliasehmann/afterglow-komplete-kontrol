@@ -65,7 +65,8 @@ FEATURES = [
     ("Scenes", "14 animated moods such as fire, ocean, aurora, rain and thunderstorm, with speed and brightness."),
     ("Your own colours", "Paint every key, every touch strip light and every button, then save it as a look."),
     ("Scale guide", "Light up the notes of any scale in any key, for practising."),
-    ("Songs", "Open a MIDI file: the lights show the next notes and wait until you play them, or run at tempo."),
+    ("Songs", "Open a MIDI file and practise it: the notes fall onto the keys, the keys to play light up, "
+              "and the song waits for you or runs at tempo."),
     ("Light up what I play", "The keys you press light up, on top of whatever is showing."),
 ]
 

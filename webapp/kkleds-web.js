@@ -181,6 +181,11 @@
       try { await enableMidi(); }
       catch (e) { return reply(400, { error: "Allow MIDI access in the browser to light up what you play." }); }
     }
+    if (path === "/api/mode" && JSON.parse(body || "{}").mode === "song" && !midiInput) {
+      // a song hears the keyboard by itself; without a keyboard its notes are clicked on the drawing
+      const now = JSON.parse(runtime.api("GET", "/api/state", "")).body;
+      if (!now.dry_run) { try { await enableMidi(); } catch (e) { /* not allowed, or no MIDI: the drawing still works */ } }
+    }
     const res = JSON.parse(runtime.api(method, path + url.search, body));
     return reply(res.code, res.body);
   };

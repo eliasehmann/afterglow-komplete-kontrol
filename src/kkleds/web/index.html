@@ -11,6 +11,8 @@
 <div class="wrap">
   <header>
     <h1 class="logo">Afterglow</h1>
+    <span class="seg modes" id="modes" role="radiogroup" aria-label="What to do with the keyboard">
+      <button role="radio" id="mode-lights" title="Scenes, looks and your own colours on the keys">Lights</button><button role="radio" id="tab-songs" title="Practise a song: the keys to play light up">Play</button></span>
     <span class="status" id="status"><i></i><span id="statusText">…</span><button class="small ghost" id="reconnect" hidden>Reconnect</button></span>
     <span class="now" id="now"></span>
     <span class="spacer"></span>
@@ -28,7 +30,7 @@
         <span class="legend" id="gLegend"><span><i id="gDotL"></i>Left hand</span><span><i id="gDotR"></i>Right hand</span></span>
         <span class="spacer"></span>
         <span class="score" aria-label="How it is going"><span class="ok" title="Right notes">✓ <b id="gRightN">0</b></span><span class="bad" title="Wrong notes">✕ <b id="gWrongN">0</b></span><span class="miss" id="gMissedBox" title="Notes you let go by">missed <b id="gMissedN">0</b></span></span>
-        <button class="small ghost" id="gStop" title="Back to the lights from before">Close</button>
+        <button class="small ghost" id="gStop" title="Back to the list of songs">Close</button>
       </div>
       <div class="prompt"><span class="say" id="gStatus"></span><span class="now" id="gNow"></span><span class="hint" id="gSub"></span></div>
     </div>
@@ -58,7 +60,6 @@
       <button role="tab" id="tab-looks" data-tab="looks" aria-controls="view-looks">Looks</button>
       <button role="tab" id="tab-paint" data-tab="paint" aria-controls="view-paint">Paint</button>
       <button role="tab" id="tab-scale" data-tab="scale" aria-controls="view-scale">Scale guide</button>
-      <button role="tab" id="tab-songs" data-tab="songs" aria-controls="view-songs">Songs</button>
     </div>
     <span class="spacer"></span>
     <label class="ctl" id="speedCtl">Speed <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1"></label>
@@ -129,7 +130,7 @@
       <div class="row"><span class="lbl">Left hand</span><div class="pal" id="gLeft"></div></div>
       <div class="row"><span class="lbl">Right hand</span><div class="pal" id="gRight"></div></div>
     </section>
-    <p class="hint" id="gIntro">Pick a song. Its notes fall onto the keyboard above, and the keys to play light up, here and on your keyboard.</p>
+    <p class="hint" id="gIntro">Pick a song. Its notes fall onto the keyboard above, and the keys to play light up, here and on your keyboard. Until then every key is white; Lights brings back what was showing before.</p>
     <div class="grid" id="songs"></div>
     <input type="file" id="gFile" accept=".mid,.midi,.kar,.rmi,audio/midi,audio/x-midi" hidden>
   </section>

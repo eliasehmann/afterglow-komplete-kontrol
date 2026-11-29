@@ -38,6 +38,7 @@ RECONNECT_INTERVAL = 2.0  # look for an unplugged keyboard this often
 SCENE_FPS = 30.0
 SONG_FPS = 60.0  # a song at tempo: often enough for a repeated note to blink
 MAX_LOOK_BYTES = 64_000  # a look is a few hundred bytes; anything huge isn't one
+PLAY_MODES = ("song", "play")  # practising: a song, or Play waiting for one ({"mode": "play"})
 STATIC_MODES = ("off", "solid", "gradient", "scale", "piano", "layers", "custom", "preset")
 _LEVEL_CAP = {"low": 0, "medium": 1, "high": 2}  # brightness -> highest palette level sent
 # How pressed keys light up ("Light up what I play").
@@ -91,6 +92,8 @@ class Engine:
         self.brightness = "high"  # low / medium / high: dims everything, in every mode
         self.mode: Dict[str, Any] = {"mode": "off"}
         self.last_static: Dict[str, Any] = {"mode": "off"}
+        # What was showing when Play was entered (a song, or waiting for one): it comes back afterwards.
+        self._before_play: Optional[Dict[str, Any]] = None
         self.keys: List[ColorValue] = []
         self._static_keys: List[ColorValue] = []
         self._gen = None
@@ -170,7 +173,11 @@ class Engine:
         if not self.settings_file:
             return
         # A song isn't a look to come back to: after a restart the look from before it is showing.
-        mode = self.mode if self.mode.get("mode") not in ("follow", "song") else self.last_static
+        mode = self.mode
+        if mode.get("mode") in PLAY_MODES:
+            mode = self._before_play or self.last_static
+        if mode.get("mode") == "follow":
+            mode = self.last_static
         data = {"mode": mode, "last_static": self.last_static, "hold": self.hold, "play": self.play,
                 "brightness": self.brightness, "shortcuts": self.shortcuts_on, "auto": self.auto}
         path = Path(self.settings_file)
@@ -264,6 +271,8 @@ class Engine:
         m = spec.get("mode")
         self._base_cache = None
         self._dirty = True
+        if m in PLAY_MODES and self.mode.get("mode") not in PLAY_MODES:
+            self._before_play = self.mode
         if m == "scene":
             self._right_notes = None
             self._start_scene(spec)
@@ -276,6 +285,16 @@ class Engine:
             raise EngineError(f"{self.profile.name} has no light guide")
         if m == "song":
             self._start_song(spec)
+            return
+        if m == "play":  # Play, before a song is started: every key white, nothing moves
+            frame = self._build_static({"mode": "solid", "color": "white"})
+            self._close_follow()
+            self._gen = None
+            self._scene = self._song = None
+            self._static_keys = list(frame.keys)
+            self.keys = list(frame.keys)
+            self.mode = {"mode": "play"}
+            self._right_notes = None
             return
         if m in STATIC_MODES:
             frame = self._build_static(spec)
@@ -699,7 +718,7 @@ class Engine:
                 if self._play is None or "port" in spec:
                     self._close_play()
                     self._play = self._open_play()  # raises a friendly error if MIDI isn't available
-            else:
+            elif self._song is None:
                 self._close_play()
             self.play["enabled"] = enabled
             self.play_error = None
@@ -742,7 +761,8 @@ class Engine:
             self._close_play()
             self.play_error = f"Lost the MIDI input: {e}"
             return keys
-        style = self.play.get("style", "plain")
+        # A song marks keys its own way: no ripples or trails, whatever "Light up what I play" is set to.
+        style = self.play.get("style", "plain") if self._song is None else "plain"
         colour = value(self.play.get("color") or "white")
         ripples: List[tuple] = p.setdefault("ripples", [])   # (key, started, colour)
         fading: Dict[int, tuple] = p.setdefault("fading", {})  # key -> (released, colour)
@@ -853,6 +873,11 @@ class Engine:
         self._gen = self._scene = None
         self._right_notes = None
         self._song = current
+        if self._play is None:  # a song always hears the keyboard, also with "Light up what I play" off
+            try:
+                self._play = self._open_play()
+            except Exception:  # also a computer with no MIDI at all, where the MIDI library itself gives up
+                pass  # no keyboard to hear: the keys of the page's drawing still play it (state()["song"]["hears"])
         self.mode = {"mode": "song", "name": name, "title": loaded.title, "wait": wait, "speed": speed, "hand": hand,
                      "split": split, "parts": player.parts, "left": left, "right": right, "next": ahead}
 
@@ -884,15 +909,21 @@ class Engine:
 
     def song_control(self, spec: Dict[str, Any]) -> None:
         """{"action": "restart"}, "pause", "play", {"action": "seek", "position": seconds},
-        or "stop": back to the look that was showing before the song."""
+        or "stop": leave Play, back to what was showing before it (also from {"mode": "play"}, without a song)."""
         with self.lock:
-            player, action = self._playing_song()["player"], spec.get("action")
-            if action == "stop":
+            action = spec.get("action")
+            if action == "stop" and self.mode.get("mode") in PLAY_MODES:
+                before = self._before_play if self._before_play is not None else self.last_static
+                if before.get("mode") == "follow":
+                    before = self.last_static
                 try:
-                    self._apply_mode(self.last_static)
+                    self._apply_mode(before)
                 except ValueError:  # that look was deleted in the meantime
                     self._apply_mode({"mode": "off"})
-            elif action == "restart":
+                self._push_now()
+                return
+            player = self._playing_song()["player"]
+            if action == "restart":
                 player.restart()
             elif action == "pause":
                 player.pause()
@@ -1070,7 +1101,7 @@ class Engine:
             elif action == "lights_off":
                 self.all_off()
             elif action == "toggle_play":
-                self.set_play({"enabled": self._play is None})
+                self.set_play({"enabled": not (self.play["enabled"] and self._play is not None)})
             else:
                 raise EngineError(f"unknown action {action!r}")
 
@@ -1171,6 +1202,8 @@ class Engine:
         return self._static_keys
 
     def _tick(self, now: float) -> None:
+        if self._play is not None and self._song is None and not self.play["enabled"]:
+            self._close_play()  # it was only open for a song, and that is over
         base = self._base_keys(now)
         self.keys = self._play_tick(base, now) if self._play is not None else list(base)
         buttons = self._compose_buttons(self.keys, now)
@@ -1282,14 +1315,17 @@ class Engine:
                 "profile": self.profile.key,
                 "mode": mode,
                 "follow_port": self._follow["name"] if self._follow else None,
-                "play": {"enabled": self._play is not None, "style": self.play.get("style", "plain"),
+                # (a song opens the MIDI input for itself: that doesn't switch "Light up what I play" on)
+                "play": {"enabled": bool(self.play["enabled"]) and self._play is not None,
+                         "style": self.play.get("style", "plain"),
                          "color": self.play.get("color") or "white", "velocity": bool(self.play.get("velocity")),
                          "port": self._play["name"] if self._play else None, "error": self.play_error},
                 "hold": self.hold,
                 "shortcuts": {"available": self._shortcuts is not None, "enabled": self.shortcuts_on},
                 "brightness": self.brightness,
                 "strip": self.strip_mode,
-                "song": dict(self._song["player"].state(), name=self._song["name"]) if self._song else None,
+                "song": dict(self._song["player"].state(), name=self._song["name"],
+                             hears=self._play is not None) if self._song else None,
                 "auto": {
                     "sleep_left": None if self._sleep_at is None else max(0, round(self._sleep_at - time.monotonic())),
                     "lock_off": self.auto["lock_off"], "lock_supported": self.lock_probe is not None,

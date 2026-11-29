@@ -852,9 +852,10 @@ let songName = null;      // the song the choices belong to
 let songSeen = "";        // the engine's song mode as last taken over (see renderSong)
 let placing = false;      // the place slider is being dragged
 let tempoTimer = null;   // the tempo slider is being moved: its value is sent in a moment
-let askedToHear = false;  // "can't hear a keyboard" is said once, not with every song
 let heldKey = null, heldSent = null;  // the key of the drawing that is held down, and its "pressed" on the way
 let songMore = false;      // the song's options are open
+let songWas = false;       // the engine was in Play when it was last heard from
+const inPlay = st => !!st && (st.mode.mode === "song" || st.mode.mode === "play");
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const songNow = () => (state && state.mode.mode === "song" ? state.song : null);
 
@@ -920,19 +921,11 @@ function readSong(m) {
   markSong();
 }
 function applySong() { return post("/api/mode", { mode: "song", name: songName, ...songOpt }); }
-// A song needs to hear the keyboard: switch "Light up what I play" on with it. Without one,
-// the keys of the drawing can be clicked instead.
-function hearKeyboard() {
-  if (askedToHear || (state && state.play.enabled)) return;
-  askedToHear = true;
-  post("/api/play", { enabled: true }, why => toast("Can't hear a keyboard, so click the keys of the drawing to play. (" + why + ")"));
-}
 async function startSong(name, fresh) {
   if (!fresh && songNow() && state.mode.name === name) return post("/api/song", { action: "restart" });  // the same tile again
   songName = name; songOpt.parts = null;  // tracks belong to one file
   if (!await applySong()) return;
   glide($("#stage"));
-  hearKeyboard();
 }
 async function openSongFile(file) {
   if (!file) return;
@@ -956,7 +949,7 @@ async function deleteSong(s) {
 // What to do, in words: the big line above the falling notes, the keys to play, and a smaller line under it.
 let promptSeen = "";
 function sayPrompt(st, m, s) {
-  const names = info.keys.names, low = info.keys.lowest, hears = st.play.enabled;
+  const names = info.keys.names, low = info.keys.lowest;
   const marks = `${s.right} right, ${s.wrong} wrong` + (s.wait ? "" : `, ${s.missed} missed`);
   const played = s.right + s.wrong + (s.wait ? 0 : s.missed);
   const where = `Step ${Math.min(s.step + 1, s.steps)} of ${s.steps}`;
@@ -969,7 +962,8 @@ function sayPrompt(st, m, s) {
     say = "Play"; now = s.now;
     sub = s.step || s.right ? where
       : "The song waits for you: press the glowing key" + (now.length > 1 ? "s" : "") +
-        (hears && !st.dry_run ? " on your keyboard." : ", or click on the keys below.");
+        (st.dry_run ? ", or click on the keys below." : s.hears ? " on your keyboard." : ".") +
+        (s.hears || st.dry_run ? "" : " Afterglow can't hear your keyboard, so click on the keys below.");
   } else if (!s.playing) { say = "Paused"; sub = `${where} · press Play to go on`; }
   else if (roll.notes.length && s.time < roll.notes[0][1] - 0.05) { say = "Get ready…"; sub = "Play each note when it reaches the line."; }
   else { say = "Play along"; sub = `${where} · play each note when it reaches the line`; }
@@ -1009,6 +1003,11 @@ function renderSong(st) {
   $("#gIntro").hidden = !!s;
   $$("#songs .tile[data-song]").forEach(t => mark(t, !!s && t.dataset.song === m.name));
   if (!showing) tintKeys(null);  // while it shows, drawRoll does it with every frame
+  // The page follows the engine: in Play while it practises (or waits for a song), in Lights otherwise.
+  if (inPlay(st) !== songWas) {
+    songWas = inPlay(st);
+    if (songWas && tab !== "songs") showTab("songs"); else if (!songWas && tab === "songs") showTab(lightsTab);
+  }
   if (!s) { songSeen = promptSeen = ""; songMore = false; return; }
   const seen = JSON.stringify(m);
   if (seen !== songSeen) { songSeen = seen; readSong(m); }
@@ -1138,8 +1137,12 @@ function releaseKey() {
 }
 
 // ------------------------------------------------------------------ tabs
+// Two modes. Lights: what the keyboard shows (the tabs). Play: practising a song, which is the "songs" tab
+// without a tab of its own; there the song marks the keys you press, so "Light up what I play" is put away.
 const TABS = ["scenes", "looks", "paint", "scale", "songs"];
-const TAB_OF_MODE = { scene: "scenes", preset: "looks", custom: "paint", scale: "scale", song: "songs" };
+const LIGHT_TABS = TABS.filter(t => t !== "songs");
+let lightsTab = "scenes";  // where Lights was left
+const TAB_OF_MODE = { scene: "scenes", preset: "looks", custom: "paint", scale: "scale", song: "songs", play: "songs" };
 let tab = "scenes";
 function showTab(name, focus) {
   tab = TABS.includes(name) ? name : "scenes";
@@ -1148,6 +1151,11 @@ function showTab(name, focus) {
     b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1;
     if (on && focus) b.focus();
   });
+  const play = tab === "songs";
+  if (!play) lightsTab = tab;
+  document.body.classList.toggle("playmode", play);
+  setOn($("#mode-lights"), !play); setOn($("#tab-songs"), play);
+  if (play && menu && menu.opener === $("#playOpts")) closeMenu();
   $$(".view").forEach(v => (v.hidden = v.id !== "view-" + tab));
   $("#stage").classList.toggle("painting", tab === "paint");
   $("#stage").classList.toggle("playable", tab === "songs" && !!songNow());
@@ -1213,7 +1221,7 @@ function labelOf(m) {
   if (m.mode === "layers") return m.name || "A shared look";
   if (m.mode === "scale" && m.chord) return `${m.root} ${CHORD_LABEL[m.chord] || m.chord} chord`;
   if (m.mode === "scale") return `${m.root} ${SCALE_LABEL[m.scale] || m.scale} scale`;
-  return m.mode === "off" ? "" : m.mode;
+  return m.mode === "off" || m.mode === "play" ? "" : m.mode;
 }
 async function connectKeyboard() { await post("/api/connect", {}); loadInfo(); }
 const getApp = () => { location.href = window.KKLEDS_APP_URL; };
@@ -1304,8 +1312,18 @@ $("#tabs").addEventListener("keydown", e => {  // arrow keys move between tabs, 
   const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
   if (!step) return;
   e.preventDefault();
-  showTab(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length], true);
+  showTab(LIGHT_TABS[(LIGHT_TABS.indexOf(tab) + step + LIGHT_TABS.length) % LIGHT_TABS.length], true);
 });
+// Play: the scene or look stops and every key is white until a song is started. Lights: what was showing
+// before comes back; a song doesn't go on behind it.
+$("#tab-songs").onclick = async () => {
+  if (!inPlay(state) && !await post("/api/mode", { mode: "play" })) return;
+  showTab("songs");
+};
+$("#mode-lights").onclick = async () => {
+  if (inPlay(state)) await post("/api/song", { action: "stop" });
+  showTab(lightsTab);
+};
 $("#edRgb").onchange = e => addColour(e.target.value);
 $("#edSave").onclick = async () => {
   const name = $("#edName").value.trim();
@@ -1318,8 +1336,8 @@ $("#edSave").onclick = async () => {
 $("#stage").addEventListener("pointerdown", async e => {
   const h = hitAt(e.clientX, e.clientY);
   if (!h) return;
-  if (tab === "songs" && songNow()) {  // practising: the drawing's keys play the song, nothing is painted
-    if (h.kind === "key") { e.preventDefault(); touchKey(h.n); }
+  if (tab === "songs") {  // Play: the drawing's keys play the song, nothing is painted
+    if (songNow() && h.kind === "key") { e.preventDefault(); touchKey(h.n); }
     return;
   }
   if (tab !== "paint") {
@@ -1374,7 +1392,7 @@ $("#gPlace").oninput = () => { placing = true; };
 $("#gPlace").onchange = async e => { await post("/api/song", { action: "seek", position: +e.target.value }); placing = false; };
 $("#gPlay").onclick = () => post("/api/song", { action: songNow() && songNow().playing ? "pause" : "play" });
 $("#gRestart").onclick = () => post("/api/song", { action: "restart" });
-$("#gStop").onclick = () => post("/api/song", { action: "stop" });
+$("#gStop").onclick = () => post("/api/mode", { mode: "play" });  // back to the list of songs
 $("#gMore").onclick = $("#gLess").onclick = () => {
   songMore = !songMore; renderSong(state);
   if (songMore) glide($("#songer"));
@@ -1425,7 +1443,8 @@ showTab("scenes");
       renderEditor();
     }
     if (st.mode.mode === "scale") readScale(st.mode);
-    showTab(savedTab() || TAB_OF_MODE[st.mode.mode]);
+    const saved = savedTab();  // Play is never opened from memory: only when the engine is in it
+    showTab(inPlay(st) ? "songs" : saved && saved !== "songs" ? saved : TAB_OF_MODE[st.mode.mode]);
     render(st);
     await openSharedLink();
   } catch (e) {
