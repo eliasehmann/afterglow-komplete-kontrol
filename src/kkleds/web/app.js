@@ -22,14 +22,15 @@ function toast(msg, good, action) {
   t.style.display = "flex";
   clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), action ? 8000 : good ? 2500 : 5000);
 }
-async function post(path, body) {
+// `fail` gets the message when it didn't work (default: show it).
+async function post(path, body, fail) {
   try {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-KKLeds": "1" }, body: JSON.stringify(body || {}) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.statusText);
     if (j.state) render(j.state);
     return j;
-  } catch (e) { toast(e.message); return null; }
+  } catch (e) { (fail || toast)(e.message); return null; }
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const lit = h => h && h !== "#000000";
@@ -71,6 +72,7 @@ function buildStage() {
     let wi = 0;
     k.black.forEach((isBlack, i) => {
       const d = el("div", isBlack ? "b" : "w", { i }); d.title = k.names[i];
+      if (!isBlack && /^C-?\d/.test(k.names[i])) d.dataset.c = k.names[i];  // shown while a song is practised
       if (isBlack) { d.style.left = `calc(${wi * w}% - ${w * 0.3}%)`; d.style.width = `${w * 0.6}%`; } else wi++;
       keys.appendChild(d);
     });
@@ -842,9 +844,302 @@ async function toggleCheck() {
   markScaler(); applyScale();
 }
 
+// ------------------------------------------------------------------ songs: practise with a MIDI file
+// The engine follows the song (song.py). Here: the list of songs, opening a file, and the
+// choices: wait or at tempo, which hand, which tracks, the colour of each hand.
+const songOpt = { wait: true, speed: 1, hand: "both", split: 60, parts: null, left: "blue", right: "orange", next: false };
+let songName = null;      // the song the choices belong to
+let songSeen = "";        // the engine's song mode as last taken over (see renderSong)
+let placing = false;      // the place slider is being dragged
+let tempoTimer = null;   // the tempo slider is being moved: its value is sent in a moment
+let askedToHear = false;  // "can't hear a keyboard" is said once, not with every song
+let heldKey = null, heldSent = null;  // the key of the drawing that is held down, and its "pressed" on the way
+let songMore = false;      // the song's options are open
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const songNow = () => (state && state.mode.mode === "song" ? state.song : null);
+
+function buildSongs() {
+  const grid = $("#songs"); grid.innerHTML = "";
+  const open = tile("Open a MIDI file…", "Any .mid file. You can also drop it here.", null, () => $("#gFile").click());
+  open.classList.add("add"); open.querySelector(".sw").textContent = "+";
+  grid.appendChild(open);
+  info.songs.forEach(s => {
+    const what = s.hands === "tracks" ? "Both hands" : s.parts.length > 1 ? `${s.parts.length} tracks` : "One track";
+    const t = tile(s.title, `${what} · ${clock(s.duration)}`, s.swatch, () => startSong(s.name),
+      s.source === "saved" ? [["Delete", () => deleteSong(s), "danger"]] : null);
+    t.dataset.song = s.name; grid.appendChild(t);
+  });
+  [["#gLeft", "left", "Left hand"], ["#gRight", "right", "Right hand"]].forEach(([sel, key, what]) => {
+    const pal = $(sel); pal.innerHTML = "";
+    info.custom_palette.forEach(p => {
+      const b = el("button", "", { spec: p.spec }); b.type = "button"; b.style.background = p.hex;
+      b.title = p.spec.replace("_", " "); b.setAttribute("aria-label", `${what}: ${b.title}`);
+      b.onclick = () => { songOpt[key] = p.spec; markSong(); applySong(); };
+      pal.appendChild(b);
+    });
+  });
+  // the hands can be split at any white key
+  const k = info.keys;
+  $("#gSplit").innerHTML = k ? k.names.map((n, i) => (k.black[i] ? "" : `<option value="${k.lowest + i}">${n}</option>`)).join("") : "";
+  $("#gSpeed").min = info.song_speed[0]; $("#gSpeed").max = info.song_speed[1];
+  songSeen = "";  // the tracks are drawn again with the next state
+}
+function markSong() {
+  const s = info.songs.find(x => x.name === songName);
+  $$("#gHow button").forEach(b => setOn(b, (b.dataset.wait === "1") === songOpt.wait));
+  $$("#gHand button").forEach(b => setOn(b, b.dataset.hand === songOpt.hand));
+  $$("#gNext button").forEach(b => setOn(b, (b.dataset.next === "1") === songOpt.next));
+  $$("#gLeft button").forEach(b => b.classList.toggle("sel", b.dataset.spec === songOpt.left));
+  $$("#gRight button").forEach(b => b.classList.toggle("sel", b.dataset.spec === songOpt.right));
+  $$("#gParts button").forEach(b => setOn(b, !songOpt.parts || songOpt.parts.includes(+b.dataset.part)));
+  $("#gSpeedCtl").hidden = songOpt.wait;
+  $("#gSpeedVal").textContent = Math.round(songOpt.speed * 100) + " %";
+  $("#gSplitCtl").hidden = !s || s.hands !== "split";  // only where the hands don't have a track each
+  $("#gPartRow").hidden = !s || s.parts.length < 2;
+}
+// Take over what the engine is playing (at start, or when it was changed elsewhere).
+function readSong(m) {
+  songName = m.name;
+  Object.assign(songOpt, { wait: m.wait, hand: m.hand, split: m.split, parts: m.parts, left: m.left, right: m.right, next: m.next });
+  if (!tempoTimer) { songOpt.speed = m.speed; $("#gSpeed").value = m.speed; }  // not while the slider is being moved
+  $("#gSplit").value = m.split;
+  const s = info.songs.find(x => x.name === m.name), box = $("#gParts");
+  box.innerHTML = "";
+  (s ? s.parts : []).forEach((part, i) => {
+    const b = el("button", "small", { part: i }); b.type = "button"; b.setAttribute("role", "switch"); b.textContent = part.name;
+    b.title = `${part.notes} notes`;
+    b.onclick = () => {
+      const all = s.parts.map((_p, n) => n), now = new Set(songOpt.parts || all);
+      if (now.has(i)) now.delete(i); else now.add(i);
+      if (!now.size) return toast("A song needs at least one track");
+      songOpt.parts = now.size === all.length ? null : [...now].sort((a, c) => a - c);
+      markSong(); applySong();
+    };
+    box.appendChild(b);
+  });
+  markSong();
+}
+function applySong() { return post("/api/mode", { mode: "song", name: songName, ...songOpt }); }
+// A song needs to hear the keyboard: switch "Light up what I play" on with it. Without one,
+// the keys of the drawing can be clicked instead.
+function hearKeyboard() {
+  if (askedToHear || (state && state.play.enabled)) return;
+  askedToHear = true;
+  post("/api/play", { enabled: true }, why => toast("Can't hear a keyboard, so click the keys of the drawing to play. (" + why + ")"));
+}
+async function startSong(name, fresh) {
+  if (!fresh && songNow() && state.mode.name === name) return post("/api/song", { action: "restart" });  // the same tile again
+  songName = name; songOpt.parts = null;  // tracks belong to one file
+  if (!await applySong()) return;
+  glide($("#stage"));
+  hearKeyboard();
+}
+async function openSongFile(file) {
+  if (!file) return;
+  if (file.size > 700000) return toast("That file is too big for a song");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  const res = await post("/api/songs/import", { name: file.name, data: btoa(text) });
+  if (!res) return;
+  await loadInfo();
+  startSong(res.name, true);
+}
+async function deleteSong(s) {
+  const res = await post("/api/songs/delete", { name: s.name });
+  if (!res) return;
+  await loadInfo();
+  toast(`Deleted “${s.title}”`, true, ["Undo", async () => {
+    if (await post("/api/songs/import", res.deleted)) loadInfo();
+  }]);
+}
+// What to do, in words: the big line above the falling notes, the keys to play, and a smaller line under it.
+let promptSeen = "";
+function sayPrompt(st, m, s) {
+  const names = info.keys.names, low = info.keys.lowest, hears = st.play.enabled;
+  const marks = `${s.right} right, ${s.wrong} wrong` + (s.wait ? "" : `, ${s.missed} missed`);
+  const played = s.right + s.wrong + (s.wait ? 0 : s.missed);
+  const where = `Step ${Math.min(s.step + 1, s.steps)} of ${s.steps}`;
+  let say, sub, now = [];
+  if (!s.steps) { say = "Nothing to play"; sub = "These hands and tracks have no notes. Choose other ones below."; }
+  else if (s.finished) {
+    say = "Done!";
+    sub = played ? `${marks} · ${Math.round(100 * s.right / played)} % right` : "That was the whole song.";
+  } else if (s.wait) {
+    say = "Play"; now = s.now;
+    sub = s.step || s.right ? where
+      : "The song waits for you: press the glowing key" + (now.length > 1 ? "s" : "") +
+        (hears && !st.dry_run ? " on your keyboard." : ", or click on the keys below.");
+  } else if (!s.playing) { say = "Paused"; sub = `${where} · press Play to go on`; }
+  else if (roll.notes.length && s.time < roll.notes[0][1] - 0.05) { say = "Get ready…"; sub = "Play each note when it reaches the line."; }
+  else { say = "Play along"; sub = `${where} · play each note when it reaches the line`; }
+  if (s.outside && !s.finished) sub += ` · ${s.outside} notes are outside your keyboard and left out`;
+  const seen = JSON.stringify([say, sub, now, m.left, m.right]);
+  if (seen === promptSeen) return;
+  promptSeen = seen;
+  $("#gStatus").textContent = say; $("#gSub").textContent = sub;
+  const box = $("#gNow"); box.innerHTML = "";
+  now.slice(0, 8).forEach(([pitch, hand]) => {
+    const b = el("b"); b.textContent = names[pitch - low]; b.style.setProperty("--c", hexOf(hand ? m.right : m.left));
+    box.appendChild(b);
+  });
+  if (now.length > 8) box.appendChild(document.createTextNode("…"));
+}
+// While a song is practised, a lit key is coloured as a whole on the drawing, not only its small light.
+// `due`: keys whose note has just reached the line (the engine's lights say so a moment later).
+let tinted = [];
+function tintKeys(colours, due) {
+  if (!colours && !tinted.length) return;
+  const keys = $("#keys").children, was = tinted;
+  tinted = [];
+  if (colours) for (let i = 0; i < keys.length; i++) tinted.push(lit(colours[i]) ? colours[i] : (due && due[i]) || "");
+  for (let i = 0; i < keys.length; i++) {
+    const hex = tinted[i] || "";
+    if (hex === (was[i] || "")) continue;
+    if (hex) keys[i].style.setProperty("--lit", hex);
+    keys[i].classList.toggle("lit", !!hex);
+  }
+}
+function renderSong(st) {
+  const m = st.mode, s = m.mode === "song" ? st.song : null, showing = !!s && tab === "songs";
+  $("#stage").classList.toggle("playable", showing);
+  $("#songer").classList.toggle("open", !!s && songMore);
+  $("#gMore").setAttribute("aria-expanded", songMore);
+  setOn($("#gMore"), songMore);
+  $("#gIntro").hidden = !!s;
+  $$("#songs .tile[data-song]").forEach(t => mark(t, !!s && t.dataset.song === m.name));
+  if (!showing) tintKeys(null);  // while it shows, drawRoll does it with every frame
+  if (!s) { songSeen = promptSeen = ""; songMore = false; return; }
+  const seen = JSON.stringify(m);
+  if (seen !== songSeen) { songSeen = seen; readSong(m); }
+  $("#gTitle").textContent = m.title;
+  followRoll(st);
+  sayPrompt(st, m, s);
+  $("#gLegend").hidden = m.hand !== "both";
+  $("#gDotL").style.background = hexOf(m.left); $("#gDotR").style.background = hexOf(m.right);
+  $("#gRightN").textContent = s.right; $("#gWrongN").textContent = s.wrong; $("#gMissedN").textContent = s.missed;
+  $("#gMissedBox").hidden = s.wait;
+  if (!placing) { $("#gPlace").max = s.duration; $("#gPlace").value = s.position; }
+  $("#gTime").textContent = `${clock(s.position)} / ${clock(s.duration)}`;
+  $("#gPlay").hidden = s.wait;
+  $("#gPlay").textContent = s.playing ? "Pause" : s.finished ? "Play again" : "Play";
+  $("#gRestart").classList.toggle("primary", s.wait && s.finished);  // the one thing left to do
+}
+// The falling notes: the song's notes come down a strip above the drawing, each onto the key it is
+// played with, and reach the bottom line when they are due. The engine says where the song is
+// eight times a second; between two answers the strip moves on by itself.
+const ROLL_SECONDS = 4;   // how far ahead the strip shows, in seconds of the song
+const roll = { id: null, asked: null, notes: [], longest: 0, lanes: [], width: 0,
+               t: 0, stamp: 0, rate: 0, shown: null, last: 0, frame: 0, left: "#0055ff", right: "#ff4600" };
+async function loadRoll(id) {
+  roll.asked = id;
+  try {
+    const res = await (await fetch("/api/song/notes")).json();
+    if (res.roll === null) return;
+    roll.id = res.roll; roll.notes = res.notes;
+    roll.longest = res.notes.reduce((most, n) => Math.max(most, n[2] - n[1]), 0);
+  } catch (e) { roll.asked = null; }  // asked again with the next state
+}
+function followRoll(st) {
+  const m = st.mode, s = st.song;
+  if (s.roll !== roll.id && s.roll !== roll.asked) loadRoll(s.roll);
+  roll.t = s.time; roll.stamp = performance.now();
+  roll.rate = s.playing && !s.wait ? m.speed : 0;
+  roll.left = hexOf(m.left); roll.right = hexOf(m.right);
+  if (!roll.frame) { roll.last = 0; roll.frame = requestAnimationFrame(drawRoll); }
+}
+function rollLanes(canvas) {  // where every key is, across the strip
+  const keys = $("#keys").children;
+  if (roll.width === canvas.clientWidth && roll.lanes.length === keys.length) return;
+  roll.width = canvas.clientWidth;
+  roll.lanes = [...keys].map(k => ({ x: k.offsetLeft, w: k.offsetWidth, black: k.classList.contains("b") }));
+}
+function drawRoll(now) {
+  roll.frame = 0;
+  const canvas = $("#roll"), s = songNow();
+  if (!s || tab !== "songs" || !canvas.clientWidth) { roll.shown = null; tintKeys(null); return; }  // followRoll starts it again
+  roll.frame = requestAnimationFrame(drawRoll);
+  const W = canvas.clientWidth, H = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  rollLanes(canvas);
+  // Where the song is right now: what the engine said, moved on by the time since. The strip glides
+  // there instead of jumping (in "wait for me" the song moves a whole step at once).
+  const target = roll.t + (now - roll.stamp) / 1000 * roll.rate, dt = roll.last ? Math.min(0.1, (now - roll.last) / 1000) : 0;
+  roll.last = now;
+  if (roll.shown === null || calm.matches || Math.abs(target - roll.shown) > ROLL_SECONDS) roll.shown = target;
+  else { roll.shown += dt * roll.rate; roll.shown += (target - roll.shown) * (1 - Math.exp(-dt / 0.07)); }
+  const t = roll.shown, c = canvas.getContext("2d"), names = info.keys.names, low = info.keys.lowest;
+  const LINE = H - 4, yOf = at => LINE - (at - t) / ROLL_SECONDS * LINE;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, W, H);
+  roll.lanes.forEach((lane, i) => {  // a line at every C, a fainter one at every F: the groups of black keys
+    if (lane.black || !"CF".includes(names[i][0])) return;
+    c.fillStyle = names[i][0] === "C" ? "#ffffff14" : "#ffffff08"; c.fillRect(lane.x - 1, 0, 1, LINE);
+  });
+  let i = 0, hi = roll.notes.length;  // the first note that can still be seen
+  while (i < hi) { const mid = (i + hi) >> 1; if (roll.notes[mid][1] < t - roll.longest - 0.01) i = mid + 1; else hi = mid; }
+  const seen = [];
+  for (; i < roll.notes.length; i++) {
+    const [pitch, start, end, hand] = roll.notes[i], lane = roll.lanes[pitch - low];
+    if (start > t + ROLL_SECONDS) break;
+    if (end <= t || !lane || (s.wait && start < roll.t - 0.005)) continue;  // over, or already played
+    const bottom = Math.min(LINE, yOf(start));
+    seen.push({ lane, hand, key: pitch - low, name: names[pitch - low], due: start <= t + 0.005, bottom, top: Math.min(bottom - 6, yOf(end) + 1.5) });
+  }
+  const due = {};
+  if (!s.wait && roll.rate) seen.forEach(n => { if (n.due) due[n.key] = n.hand ? roll.right : roll.left; });
+  tintKeys(state.keys, due);
+  // a note that is to be played now: a soft beam down its lane, so the eye finds the key
+  seen.forEach(n => {
+    if (!n.due) return;
+    const beam = c.createLinearGradient(0, 0, 0, LINE), colour = n.hand ? roll.right : roll.left;
+    beam.addColorStop(0, colour + "00"); beam.addColorStop(1, colour + "3c");
+    c.fillStyle = beam; c.fillRect(n.lane.x, 0, n.lane.w, LINE);
+  });
+  c.font = "700 9px system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "alphabetic";
+  seen.forEach(n => {
+    const x = n.lane.x + (n.lane.black ? 0 : 1), w = n.lane.w - (n.lane.black ? 0 : 2), colour = n.hand ? roll.right : roll.left;
+    c.beginPath();
+    if (c.roundRect) c.roundRect(x, n.top, w, n.bottom - n.top, Math.min(4, w / 2)); else c.rect(x, n.top, w, n.bottom - n.top);
+    c.shadowColor = colour; c.shadowBlur = n.due ? 16 : 0;
+    c.fillStyle = colour; c.globalAlpha = n.due ? 1 : 0.8; c.fill();
+    c.shadowBlur = 0; c.globalAlpha = 1;
+    if (n.lane.black) { c.fillStyle = "#00000052"; c.fill(); }  // black keys' notes are darker, to tell neighbours apart
+    if (n.due) { c.fillStyle = "#ffffff40"; c.fill(); }
+    if (n.bottom - n.top >= 15 && w >= 11) { c.fillStyle = "#000000b8"; c.fillText(n.name[0], x + w / 2, n.bottom - 4); }
+  });
+  const fade = c.createLinearGradient(0, 0, 0, 46);  // notes come out of the dark at the top
+  fade.addColorStop(0, "#0a0b0e"); fade.addColorStop(1, "#0a0b0e00");
+  c.fillStyle = fade; c.fillRect(0, 0, W, 46);
+  c.shadowColor = "#ffffff"; c.shadowBlur = 8; c.fillStyle = "#ffffffe6"; c.fillRect(0, LINE, W, 2);  // where a note is played
+  c.shadowBlur = 0;
+  // at tempo, before the first note: count down to it
+  const first = roll.notes.length ? roll.notes[0][1] : 0;
+  if (roll.rate && t < first - 0.05 && !s.finished) {
+    c.font = "700 76px system-ui, sans-serif"; c.textBaseline = "middle"; c.fillStyle = "#ffffff2e";
+    c.fillText(String(Math.min(9, Math.ceil((first - t) / roll.rate))), W / 2, LINE / 2);
+  }
+}
+
+// Keys of the drawing, played with the mouse or a finger while a song is practised.
+function touchKey(i) {
+  releaseKey();
+  heldKey = info.keys.lowest + i;
+  heldSent = post("/api/song/key", { note: heldKey, down: true });
+}
+function releaseKey() {
+  if (heldKey === null) return;
+  const note = heldKey;
+  heldKey = null;
+  // after the "pressed" has arrived, never before it; if the song was stopped meanwhile there is nothing to release
+  heldSent.then(() => post("/api/song/key", { note, down: false }, () => {}));
+}
+
 // ------------------------------------------------------------------ tabs
-const TABS = ["scenes", "looks", "paint", "scale"];
-const TAB_OF_MODE = { scene: "scenes", preset: "looks", custom: "paint", scale: "scale" };
+const TABS = ["scenes", "looks", "paint", "scale", "songs"];
+const TAB_OF_MODE = { scene: "scenes", preset: "looks", custom: "paint", scale: "scale", song: "songs" };
 let tab = "scenes";
 function showTab(name, focus) {
   tab = TABS.includes(name) ? name : "scenes";
@@ -855,6 +1150,7 @@ function showTab(name, focus) {
   });
   $$(".view").forEach(v => (v.hidden = v.id !== "view-" + tab));
   $("#stage").classList.toggle("painting", tab === "paint");
+  $("#stage").classList.toggle("playable", tab === "songs" && !!songNow());
   try { localStorage.setItem("afterglow.tab", tab); } catch (e) { /* private window: just not remembered */ }
 }
 function savedTab() { try { return localStorage.getItem("afterglow.tab"); } catch (e) { return null; } }
@@ -913,6 +1209,7 @@ function labelOf(m) {
   if (m.mode === "scene") { const sc = info && info.scenes.find(x => x.id === m.scene); return sc ? sc.name : m.scene; }
   if (m.mode === "preset") { const p = info && info.presets.find(x => x.name === m.name); return p ? p.title : m.name; }
   if (m.mode === "custom") return "Your painting";
+  if (m.mode === "song") return m.title;
   if (m.mode === "layers") return m.name || "A shared look";
   if (m.mode === "scale" && m.chord) return `${m.root} ${CHORD_LABEL[m.chord] || m.chord} chord`;
   if (m.mode === "scale") return `${m.root} ${SCALE_LABEL[m.scale] || m.scale} scale`;
@@ -965,6 +1262,7 @@ function render(st) {
   $$("#looks .tile[data-preset]").forEach(t => mark(t, m.mode === "preset" && t.dataset.preset === m.name));
   $$("#tabs [role=tab]").forEach(b => b.classList.toggle("live", TAB_OF_MODE[m.mode] === b.dataset.tab));
   markTimers();
+  renderSong(st);
   // Brightness belongs to everything; Speed only means something while a scene plays.
   if (st.brightness && st.brightness !== brightness) { brightness = st.brightness; markBrightness(); }
   $("#speedCtl").hidden = m.mode !== "scene";
@@ -980,7 +1278,7 @@ function render(st) {
 
 async function loadInfo() {
   info = await (await fetch("/api/info")).json();
-  buildStage(); buildTiles(); buildEditor(); renderEditor(); buildPainter(); buildScaler();
+  buildStage(); buildTiles(); buildEditor(); renderEditor(); buildPainter(); buildScaler(); buildSongs();
   $("#version").textContent = `Afterglow ${info.version}`;
   if (state) render(state);
 }
@@ -1020,6 +1318,10 @@ $("#edSave").onclick = async () => {
 $("#stage").addEventListener("pointerdown", async e => {
   const h = hitAt(e.clientX, e.clientY);
   if (!h) return;
+  if (tab === "songs" && songNow()) {  // practising: the drawing's keys play the song, nothing is painted
+    if (h.kind === "key") { e.preventDefault(); touchKey(h.n); }
+    return;
+  }
   if (tab !== "paint") {
     // A mouse click on the drawing just starts painting. A finger doesn't: it may only be scrolling.
     if (e.pointerType === "touch") return;
@@ -1036,7 +1338,9 @@ $("#stage").addEventListener("pointerdown", async e => {
   if (!dragging) endStroke();  // the button was already released while painting started
 });
 window.addEventListener("pointermove", e => { if (dragging && strokeFrom) paintHit(hitAt(e.clientX, e.clientY)); });
+window.addEventListener("pointercancel", releaseKey);
 window.addEventListener("pointerup", () => {
+  releaseKey();
   if (!dragging) return;
   dragging = false;
   if (strokeFrom) endStroke();
@@ -1058,6 +1362,26 @@ $("#sRoot").onchange = applyScale;
 $("#sKind").onchange = applyScale;
 $$("#sWhat button").forEach(b => (b.onclick = () => { scaleOpt.what = b.dataset.what; fillKinds(); markScaler(); applyScale(); }));
 $("#sCheck").onclick = toggleCheck;
+$$("#gHow button").forEach(b => (b.onclick = () => { songOpt.wait = b.dataset.wait === "1"; markSong(); applySong(); }));
+$$("#gHand button").forEach(b => (b.onclick = () => { songOpt.hand = b.dataset.hand; markSong(); applySong(); }));
+$$("#gNext button").forEach(b => (b.onclick = () => { songOpt.next = b.dataset.next === "1"; markSong(); applySong(); }));
+$("#gSplit").onchange = e => { songOpt.split = +e.target.value; applySong(); };
+$("#gSpeed").oninput = e => {
+  songOpt.speed = +e.target.value; markSong();
+  clearTimeout(tempoTimer); tempoTimer = setTimeout(() => { tempoTimer = null; applySong(); }, 120);
+};
+$("#gPlace").oninput = () => { placing = true; };
+$("#gPlace").onchange = async e => { await post("/api/song", { action: "seek", position: +e.target.value }); placing = false; };
+$("#gPlay").onclick = () => post("/api/song", { action: songNow() && songNow().playing ? "pause" : "play" });
+$("#gRestart").onclick = () => post("/api/song", { action: "restart" });
+$("#gStop").onclick = () => post("/api/song", { action: "stop" });
+$("#gMore").onclick = $("#gLess").onclick = () => {
+  songMore = !songMore; renderSong(state);
+  if (songMore) glide($("#songer"));
+};
+$("#gFile").onchange = e => { openSongFile(e.target.files[0]); e.target.value = ""; };
+$("#view-songs").addEventListener("dragover", e => e.preventDefault());
+$("#view-songs").addEventListener("drop", e => { e.preventDefault(); openSongFile(e.dataTransfer.files[0]); });
 $("#playBtn").onclick = () => post("/api/play", { enabled: !(state && state.play.enabled) });
 $("#more").onclick = () => (menu && menu.opener === $("#more") ? closeMenu() : openMenu($("#more"), [
   ["Import a look or scene…", openImport],

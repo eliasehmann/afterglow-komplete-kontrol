@@ -1,23 +1,29 @@
-"""Your saved looks and scenes, as files.
+"""Your saved looks, scenes and songs, as files.
 
 Built-in looks ship with the package; yours live in ~/.kkleds/. A look
 ("preset") is a JSON file of key layers and button colours. A saved scene is
-the colours and the motion of a custom scene.
+the colours and the motion of a custom scene. A song is a MIDI file you opened
+(the built-in ones are written out as JSON, see song.notation).
 """
 
 from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import colors, scenes
+from . import song as song_mod
 from .errors import EngineError
 
 PRESETS_DIR = Path(__file__).parent / "presets"  # built-in looks (shipped with the package)
 USER_PRESETS = Path.home() / ".kkleds" / "presets"
 USER_SCENES = Path.home() / ".kkleds" / "scenes"
+SONGS_DIR = Path(__file__).parent / "songs"  # built-in songs, written out as JSON
+USER_SONGS = Path.home() / ".kkleds" / "songs"  # the MIDI files you opened
+MAX_SONG_BYTES = 700_000  # a piano piece is a few thousand bytes; this also fits in one request to the app
 _NAME = re.compile(r"^[A-Za-z0-9 _.-]{1,60}$")
 
 
@@ -133,3 +139,86 @@ def delete_scene(name: str) -> None:
     if not path.is_file():
         raise EngineError(f"no saved scene named {name!r}")
     path.unlink()
+
+
+# --------------------------------------------------------------------------- songs
+_songs: Dict[str, Tuple[int, int, song_mod.Song]] = {}  # file -> (changed, size, the song): read each file once
+
+
+def song_name(filename: str) -> str:
+    """A name for a song from the name of its file: "Für Elise (easy).mid" -> "Fur Elise easy"."""
+    stem = re.sub(r"\.(mid|midi|kar|rmi)$", "", str(filename).replace("\\", "/").rsplit("/", 1)[-1], flags=re.IGNORECASE)
+    plain = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode("ascii")
+    name = " ".join(re.sub(r"[^A-Za-z0-9 _-]", " ", plain).split())[:60].strip()
+    return name or "Song"
+
+
+def song_path(name: str) -> Optional[Path]:
+    check_name(name, "song")
+    for p in (USER_SONGS / f"{name}.mid", SONGS_DIR / f"{name}.json"):
+        if p.is_file():
+            return p
+    return None
+
+
+def read_song(name: str) -> song_mod.Song:
+    path = song_path(name)
+    if path is None:
+        raise EngineError(f"no song named {name!r}")
+    stat = path.stat()
+    known = _songs.get(str(path))
+    if known and known[:2] == (stat.st_mtime_ns, stat.st_size):
+        return known[2]
+    if path.suffix == ".json":
+        loaded = song_mod.notation(json.loads(path.read_text(encoding="utf-8")))
+    else:
+        loaded = song_mod.parse(path.read_bytes())
+        loaded.title = name  # what you called the file; the name inside it is often "untitled" or the program's
+    _songs[str(path)] = (stat.st_mtime_ns, stat.st_size, loaded)
+    return loaded
+
+
+def list_songs() -> List[Dict[str, str]]:
+    """Yours first, then the built-in ones. A file that can't be read is left out."""
+    seen, out = set(), []
+    for d, pattern, source in ((USER_SONGS, "*.mid", "saved"), (SONGS_DIR, "*.json", "built-in")):
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob(pattern), key=lambda p: p.stem.lower()):
+            if p.stem.lower() in seen:
+                continue
+            try:
+                read_song(p.stem)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            seen.add(p.stem.lower())
+            out.append({"name": p.stem, "source": source})
+    return out
+
+
+def write_song(name: str, data: bytes) -> str:
+    """Keep a MIDI file as one of your songs. It is read first: only a file that works is kept."""
+    check_name(name, "song")
+    if len(data) > MAX_SONG_BYTES:
+        raise EngineError(f"that file is too big for a song (more than {MAX_SONG_BYTES // 1000} kB)")
+    song_mod.parse(data, name)
+    path = USER_SONGS / f"{name}.mid"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+    _songs.pop(str(path), None)
+    return str(path)
+
+
+def delete_song(name: str) -> bytes:
+    """Delete one of your songs (built-in ones can't be deleted).
+    Returns the file, so the page can offer to undo."""
+    check_name(name, "song")
+    path = USER_SONGS / f"{name}.mid"
+    if not path.is_file():
+        raise EngineError(f"no saved song named {name!r}")
+    data = path.read_bytes()
+    path.unlink()
+    _songs.pop(str(path), None)
+    return data

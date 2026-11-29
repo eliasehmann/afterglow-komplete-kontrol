@@ -16,14 +16,17 @@ site: any web host with HTTPS works.
   reconnects without the pop-up.
 - **"Light up what I play"** uses **Web MIDI**. The browser asks for permission
   the first time it's switched on.
-- **Settings, saved looks and saved scenes** are stored in the browser
-  (IndexedDB), so your last look comes back when you open the page again.
+- **Settings, saved looks, saved scenes and the MIDI files you open as songs**
+  are stored in the browser (IndexedDB), so your last look comes back when you
+  open the page again. A MIDI file is read by the page itself and never
+  uploaded anywhere.
 - **The page's `/api/...` calls** are answered inside the page by the same
   `api.dispatch()` the desktop app's local server uses.
 
-- **Without a keyboard** the engine runs in preview mode: scenes, painting and
-  the scale guide all work on the drawing. Connecting a keyboard switches to
-  the real thing.
+- **Without a keyboard** the engine runs in preview mode: scenes, painting,
+  the scale guide and songs all work on the drawing (a song is played by
+  clicking the drawing's keys). Connecting a keyboard switches to the real
+  thing.
 - **Offline:** a service worker (`webapp/sw.js`) keeps the page and Python in
   the browser. The site's own files are still fetched fresh whenever there is
   a connection, so an update is never held back.

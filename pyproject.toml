@@ -48,7 +48,7 @@ afterglow-app = "kkleds.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kkleds = ["profiles/*.json", "presets/*.json", "web/*"]
+kkleds = ["profiles/*.json", "presets/*.json", "songs/*.json", "web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

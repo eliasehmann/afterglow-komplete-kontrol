@@ -66,7 +66,8 @@ hosting.
   instead of all jumping in steps.
 - **Local only:** the app's page is served only to your own computer
   (127.0.0.1), and its API refuses requests that come from other websites.
-- **Your files:** settings, saved looks and saved scenes live in `~/.kkleds/`.
+- **Your files:** settings, saved looks, saved scenes and the MIDI files you
+  opened as songs live in `~/.kkleds/`.
 
 | Module | What it does |
 |---|---|
@@ -76,7 +77,8 @@ hosting.
 | `layout.py`, `buttons.py` | painting keys, buttons and the touch strip |
 | `scenes.py`, `effects.py` | ambient scenes (with dithering) and simple animations |
 | `engine.py` | keeps the keyboard connected and runs the current mode, play-along and settings |
-| `library.py`, `previews.py` | saved looks and scenes on disk; the live tile previews |
+| `song.py`, `songs/*.json` | practising a song: reads MIDI files (no extra library), decides which notes to light and whether a pressed key is right; the built-in songs |
+| `library.py`, `previews.py` | saved looks, scenes and songs on disk; the live tile previews |
 | `inputs.py` | the keyboard's own buttons as shortcuts, and the probe that maps them |
 | `share.py` | looks and scenes as links and files, and the checks on what comes in |
 | `api.py`, `webui.py`, `web/` | the page, its API, and the local server the app uses |

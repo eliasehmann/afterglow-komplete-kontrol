@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**New**
+- **Songs:** open a MIDI file and practise it on the keys. The keys to play
+  light up; the song waits until you have played them, or runs at its tempo,
+  slowed down if you like. Right notes light up green, wrong notes red.
+  On the page the notes fall onto a drawing of the keyboard and reach the
+  keys when they are due, with the notes to play named above it and a count
+  of right and wrong ones. Choose a hand, the tracks of the file and a colour
+  for each hand. The notes after the current ones can be lit too, dim (off
+  unless you switch it on: on the keys, "now" and "next" are easy to mix up).
+  Three short songs are built in. It works on the website too, and without a
+  keyboard the keys of the drawing can be clicked.
+
+**For developers**
+- `song.py` reads MIDI files with the standard library only (so it runs in
+  the browser) and follows along with a song. New mode
+  `{"mode": "song", "name": ...}`; the files live in `~/.kkleds/songs/`.
+- `GET /api/song/notes` gives the notes that are practised, for the falling
+  notes; `POST /api/song` pauses, restarts and moves around in the song.
+
 ## 1.2.0
 
 **New**

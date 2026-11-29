@@ -2,13 +2,14 @@
 
 It keeps the device open and runs the current mode on a background thread:
 static looks are re-sent now and then (so NI software can't overwrite them),
-animations and play-along run at their frame rate, and the touch strip can
-mirror the keys or show a velocity meter. Everything is driven by the device
+animations, play-along and song practice run at their frame rate, and the touch
+strip can mirror the keys or show a velocity meter. Everything is driven by the device
 profile, so the engine works with any supported keyboard.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import random
 import re
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import buttons as btn
-from . import colors, inputs, library, midi, notes, scenes, share
+from . import colors, inputs, library, midi, notes, scenes, share, song
 from .colors import ColorValue, hex_of
 from .device import DeviceError, HidDevice, MemoryDevice
 from .effects import EFFECTS
@@ -35,6 +36,7 @@ SETTINGS_FILE = Path.home() / ".kkleds" / "settings.json"
 HOLD_INTERVAL = 1.0       # re-send static looks this often, so NI software can't overwrite them
 RECONNECT_INTERVAL = 2.0  # look for an unplugged keyboard this often
 SCENE_FPS = 30.0
+SONG_FPS = 60.0  # a song at tempo: often enough for a repeated note to blink
 MAX_LOOK_BYTES = 64_000  # a look is a few hundred bytes; anything huge isn't one
 STATIC_MODES = ("off", "solid", "gradient", "scale", "piano", "layers", "custom", "preset")
 _LEVEL_CAP = {"low": 0, "medium": 1, "high": 2}  # brightness -> highest palette level sent
@@ -43,7 +45,8 @@ PLAY_STYLES = ("plain", "velocity", "ripple", "trail")
 RIPPLE_SPEED = 45.0  # keys per second, in both directions
 RIPPLE_LIFE = 0.7    # seconds until a ripple has faded out
 TRAIL_LIFE = 0.9     # seconds a released key takes to fade out
-RIGHT, WRONG = colors.make("green"), colors.make("red")  # practice: notes in / outside the scale
+RIGHT, WRONG = colors.make("green"), colors.make("red")  # practice: right and wrong notes
+SONG_SPEED = (0.25, 2.0)  # how much slower or faster than written a song can be played
 AUTO_INTERVAL = 2.0  # seconds between looks at the lock screen and the clock
 _CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 STRIP_MODES = ("off", "solid", "gradient", "rainbow", "bar", "mirror", "meter")
@@ -109,6 +112,8 @@ class Engine:
         # Practice: with a scale or chord showing and "check" on, the pitch classes that are
         # right. Pressed keys then light green or red instead of the play-along colour.
         self._right_notes: Optional[frozenset] = None
+        # Practising a song: the player that follows along (see song.py), while the mode is "song".
+        self._song: Optional[Dict[str, Any]] = None
         # Shortcuts on the keyboard's own buttons (see inputs.py); None until its buttons are mapped.
         self.shortcuts_on = True
         self._shortcuts: Optional[inputs.Shortcuts] = None
@@ -164,7 +169,8 @@ class Engine:
         self._dirty = False
         if not self.settings_file:
             return
-        mode = self.mode if self.mode.get("mode") != "follow" else self.last_static
+        # A song isn't a look to come back to: after a restart the look from before it is showing.
+        mode = self.mode if self.mode.get("mode") not in ("follow", "song") else self.last_static
         data = {"mode": mode, "last_static": self.last_static, "hold": self.hold, "play": self.play,
                 "brightness": self.brightness, "shortcuts": self.shortcuts_on, "auto": self.auto}
         path = Path(self.settings_file)
@@ -209,12 +215,16 @@ class Engine:
                 self._buttons = btn.ButtonFrame(p.buttons) if self.dry_run else btn.load_state(p)
             self.strip_mode = {"mode": "static"}
             self._scene = None  # rebuilt below for the (possibly new) device
+            if p.light_guide is None:
+                self._song = None
             self._sent_keys = self._sent_buttons = None
             self._last_write = 0.0
             try:
                 self._apply_mode(self.mode if self.mode.get("mode") != "follow" else self.last_static)
             except ValueError:
                 self._apply_mode({"mode": "off"}) if p.light_guide else None
+            if self.mode.get("mode") == "song" and self._song is None:  # this keyboard can't show the song
+                self.mode = {"mode": "off"}
 
     def start(self) -> None:
         if self._thread is None:
@@ -264,13 +274,16 @@ class Engine:
                 self.mode = spec
                 return
             raise EngineError(f"{self.profile.name} has no light guide")
+        if m == "song":
+            self._start_song(spec)
+            return
         if m in STATIC_MODES:
             frame = self._build_static(spec)
             if m == "preset":
                 self._apply_preset_buttons(spec)
             self._close_follow()
             self._gen = None
-            self._scene = None
+            self._scene = self._song = None
             self._static_keys = list(frame.keys)
             self.keys = list(frame.keys)
             self.mode = spec
@@ -288,14 +301,14 @@ class Engine:
             color = value(spec["color"]) if spec.get("color") else None
             gen = EFFECTS[name](self.profile, fps=fps, speed=speed, color=color)
             self._close_follow()
-            self._scene = None
+            self._scene = self._song = None
             self._gen, self._fps, self.mode = gen, fps, spec
             self._right_notes = None
         elif m == "follow":
             base = self._build_static(spec.get("base") or self.last_static)
             self._close_follow()
             self._gen = None
-            self._scene = None
+            self._scene = self._song = None
             self._follow = self._open_follow(spec, base.keys)
             self.mode = spec
         else:
@@ -330,7 +343,7 @@ class Engine:
         if custom:
             current["obj"].configure(custom["rgb"], custom["motion"])
         self._close_follow()
-        self._gen = None
+        self._gen = self._song = None
         self.mode = {"mode": "scene", "scene": scene_id, "speed": speed,
                      "brightness": self.brightness if given is None or isinstance(given, str) else given}
         if custom:
@@ -736,7 +749,7 @@ class Engine:
 
         def release(i: int) -> None:
             was = p["lit"].pop(i, None)
-            if was is not None and style == "trail":
+            if was is not None and style == "trail" and self._song is None:
                 fading[i] = (now, was)
 
         for msg in messages:
@@ -747,14 +760,15 @@ class Engine:
                 if msg.type == "note_on" and msg.velocity > 0:
                     p["sustained"].discard(i)
                     fading.pop(i, None)
-                    if self._right_notes is not None:  # practising: right or wrong, whatever the style
-                        p["lit"][i] = RIGHT if msg.note % 12 in self._right_notes else WRONG
+                    verdict = self._judge(msg.note)
+                    if verdict is not None:  # practising: right or wrong, whatever the style
+                        p["lit"][i] = RIGHT if verdict else WRONG
                     else:
                         p["lit"][i] = colors.make(midi.velocity_hue(msg.velocity)) if style == "velocity" else colour
-                    if style == "ripple" and self._right_notes is None:
+                    if style == "ripple" and verdict is None:
                         ripples.append((i, now, colour))
                     self._meter = (msg.velocity, now)
-                elif p["pedal"]:
+                elif p["pedal"] and self._song is None:  # in a song, a held key would hide the next note
                     p["sustained"].add(i)
                 else:
                     release(i)
@@ -783,6 +797,165 @@ class Engine:
         for i, c in p["lit"].items():
             keys[i] = c
         return keys
+
+    def _judge(self, note: int) -> Optional[bool]:
+        """Practising: is this pressed note right (True) or wrong (False)? None if nothing is checked."""
+        if self._song is not None:
+            return self._song["player"].press(note)
+        if self._right_notes is not None:
+            return note % 12 in self._right_notes
+        return None
+
+    # ------------------------------------------------------------------ practising a song (see song.py)
+    def _start_song(self, spec: Dict[str, Any]) -> None:
+        """{"mode": "song", "name": "ode-to-joy"}: the lights show the next notes of the song.
+
+        "wait": true   wait until the notes are played (the default); false plays at tempo
+        "speed": 0.5   at tempo: half as fast as written
+        "hand": "both", "left" or "right"
+        "parts": [0, 2]  only these tracks of the file (see info()["songs"]); leave out for all
+        "next": True   also light the notes that come after these, dim (off unless asked for: with only
+                       three steps of brightness, "now" and "next" are easy to mix up on the keys)
+        "split": 60    where the left hand ends, for songs that don't have a track per hand
+        "left", "right": the colour of each hand
+        """
+        name = str(spec.get("name") or "")
+        loaded = library.read_song(name)
+        p = self.profile
+        hand = spec.get("hand") or "both"
+        if hand not in song.HANDS:
+            raise EngineError(f"unknown hand {hand!r}; choose from: {', '.join(song.HANDS)}")
+        parts = spec.get("parts")
+        if parts is not None:
+            known = range(len(loaded.parts))
+            if not isinstance(parts, list) or not parts or not all(type(i) is int and i in known for i in parts):
+                raise EngineError("choose at least one of the song's tracks")
+        split = spec.get("split", song.MIDDLE_C)
+        if not isinstance(split, (int, str)):
+            raise EngineError(f"{split!r} is not a note the hands can be split at")
+        split = notes.to_midi(split)  # 60 or "C4"
+        if not 0 <= split <= 127:
+            raise EngineError(f"{split} is not a note the hands can be split at")
+        low, high = SONG_SPEED
+        speed = max(low, min(high, float(spec.get("speed") or 1.0)))
+        left, right = spec.get("left") or "blue", spec.get("right") or "orange"
+        colours = (value(left), value(right))
+        wait = bool(spec.get("wait", True))
+        ahead = bool(spec.get("next", False))
+        current, keyboard = self._song, (p.lowest_note, p.highest_note)
+        # The same song again (another hand, another speed): carry on where it is.
+        if current is None or current["song"] is not loaded or current["name"] != name or current["keyboard"] != keyboard:
+            current = {"name": name, "song": loaded, "keyboard": keyboard, "last": None, "touched": {},
+                       "player": song.Player(loaded, *keyboard)}
+        player = current["player"]
+        player.configure(parts, hand, split, wait, speed, colours, ahead)
+        self._close_follow()
+        self._gen = self._scene = None
+        self._right_notes = None
+        self._song = current
+        self.mode = {"mode": "song", "name": name, "title": loaded.title, "wait": wait, "speed": speed, "hand": hand,
+                     "split": split, "parts": player.parts, "left": left, "right": right, "next": ahead}
+
+    def _song_tick(self, now: float) -> List[ColorValue]:
+        s = self._song
+        dt = 0.0 if s["last"] is None else min(0.25, now - s["last"])
+        s["last"] = now
+        s["player"].advance(dt)
+        # Dimmed lights have fewer steps of brightness left to tell "now" from "next".
+        keys = s["player"].render(_LEVEL_CAP[self._level()] + 1)
+        for i, c in s["touched"].items():
+            keys[i] = c
+        return keys
+
+    def _playing_song(self) -> Dict[str, Any]:
+        if self._song is None:
+            raise EngineError("no song is playing")
+        return self._song
+
+    def song_notes(self) -> Dict[str, Any]:
+        """The notes of the song that is practised, for the page's falling notes:
+        {"roll": the state()["song"]["roll"] they belong to, "notes": [[pitch, start, end, hand], ...]}
+        with hand 0 for the left and 1 for the right one. Nothing is playing: no notes."""
+        with self.lock:
+            if self._song is None:
+                return {"roll": None, "notes": []}
+            player = self._song["player"]
+            return {"roll": player.built, "notes": player.roll()}
+
+    def song_control(self, spec: Dict[str, Any]) -> None:
+        """{"action": "restart"}, "pause", "play", {"action": "seek", "position": seconds},
+        or "stop": back to the look that was showing before the song."""
+        with self.lock:
+            player, action = self._playing_song()["player"], spec.get("action")
+            if action == "stop":
+                try:
+                    self._apply_mode(self.last_static)
+                except ValueError:  # that look was deleted in the meantime
+                    self._apply_mode({"mode": "off"})
+            elif action == "restart":
+                player.restart()
+            elif action == "pause":
+                player.pause()
+            elif action == "play":
+                player.play()
+            elif action == "seek":
+                player.seek(max(0.0, min(player.song.duration, float(spec.get("position") or 0))))
+            else:
+                raise EngineError(f"unknown action {action!r}")
+            self._push_now()
+
+    def song_key(self, note: int, down: bool) -> None:
+        """A key played on the page's drawing instead of on the keyboard (to try a song without one)."""
+        with self.lock:
+            s = self._playing_song()
+            i = int(note) - self.profile.lowest_note
+            if not 0 <= i < self.profile.key_count:
+                raise EngineError("the keyboard has no such key")
+            if down:
+                verdict = s["player"].press(int(note))
+                plain = value(self.play.get("color") or "white")
+                s["touched"][i] = plain if verdict is None else RIGHT if verdict else WRONG
+            else:
+                s["touched"].pop(i, None)
+            self._push_now()
+
+    def import_song(self, filename: str, data: Any) -> str:
+        """Keep a MIDI file (its bytes as base64) as one of your songs. Returns the song's name."""
+        if not isinstance(data, str) or len(data) > library.MAX_SONG_BYTES * 4 // 3 + 4:
+            raise EngineError(song.NOT_MIDI if not isinstance(data, str) else "that file is too big for a song")
+        try:
+            raw = base64.b64decode(data, validate=True)
+        except ValueError as e:
+            raise EngineError(song.NOT_MIDI) from e
+        name = library.song_name(filename)
+        library.write_song(name, raw)
+        return name
+
+    def delete_song(self, name: str) -> Dict[str, str]:
+        """Delete one of your songs. Returns what import_song needs to bring it back."""
+        with self.lock:
+            raw = library.delete_song(name)
+            if self._song is not None and self._song["name"] == name:  # it was playing: back to the look before it
+                self.song_control({"action": "stop"})
+        return {"name": name, "data": base64.b64encode(raw).decode("ascii")}
+
+    def _songs_info(self) -> List[Dict[str, Any]]:
+        p = self.profile
+        low, high = (p.lowest_note, p.highest_note) if p.light_guide else (21, 108)
+        left, right = colors.make("blue"), colors.make("orange")
+        out = []
+        for entry in library.list_songs():
+            loaded = library.read_song(entry["name"])
+            spread = loaded.spread(self.PREVIEW_LEDS, low, high)
+            most = max(a + b for a, b in spread) or 1
+            # where on the keyboard the song is played, and by which hand
+            swatch = [colors.OFF if not a + b else colors.fade(left if a > b else right, max(0.34, (a + b) / most))
+                      for a, b in spread]
+            out.append({"name": entry["name"], "title": loaded.title, "source": entry["source"],
+                        "duration": round(loaded.duration, 1), "notes": len(loaded.notes), "hands": loaded.hands_by,
+                        "parts": [{"name": part.name, "notes": part.notes} for part in loaded.parts],
+                        "swatch": self._preview(swatch, p.light_guide.encoding if p.light_guide else None)})
+        return out
 
     # ------------------------------------------------------------------ buttons
     def set_buttons(self, spec: Dict[str, Any]) -> None:
@@ -964,7 +1137,7 @@ class Engine:
                 self.error = f"{type(e).__name__}: {e}"
                 self._close_follow()
                 self._gen = None
-                self._scene = None
+                self._scene = self._song = None
                 self.mode = {"mode": "off"}
                 self._static_keys = [colors.OFF] * self.profile.key_count
             if self._dirty and start - self._last_save >= 1.0:
@@ -972,6 +1145,8 @@ class Engine:
                 self._save_settings()
             if self._play is not None or self._follow is not None:
                 return 1.0 / 120  # react to playing right away
+            if self._song is not None:
+                return 1.0 / SONG_FPS
             if self._scene is not None:
                 return 1.0 / SCENE_FPS
             if self._gen is not None:
@@ -983,6 +1158,8 @@ class Engine:
     def _base_keys(self, now: float) -> List[ColorValue]:
         """The current mode's key colours. Scenes and animations render at their own
         frame rate even when the loop runs faster for play-along."""
+        if self._song is not None:
+            return self._song_tick(now)
         if self._scene is not None or self._gen is not None:
             fps = SCENE_FPS if self._scene is not None else self._fps
             if self._base_cache is None or now - self._base_t >= 1.0 / fps:
@@ -1112,6 +1289,7 @@ class Engine:
                 "shortcuts": {"available": self._shortcuts is not None, "enabled": self.shortcuts_on},
                 "brightness": self.brightness,
                 "strip": self.strip_mode,
+                "song": dict(self._song["player"].state(), name=self._song["name"]) if self._song else None,
                 "auto": {
                     "sleep_left": None if self._sleep_at is None else max(0, round(self._sleep_at - time.monotonic())),
                     "lock_off": self.auto["lock_off"], "lock_supported": self.lock_probe is not None,
@@ -1177,5 +1355,7 @@ class Engine:
                 "custom_palette": [{"spec": h, "hex": hex_of(colors.make(h, 2))} for h in colors.HUES],
                 "strip_modes": list(STRIP_MODES),
                 "presets": [dict(pr, swatch=self._preset_swatch(pr["name"])) for pr in list_presets()],
+                "songs": self._songs_info(),
+                "song_speed": list(SONG_SPEED),
                 "midi_ports": midi.input_names(),
             }

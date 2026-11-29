@@ -21,6 +21,7 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(btn, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(library, "USER_PRESETS", tmp_path / "presets")
     monkeypatch.setattr(library, "USER_SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(library, "USER_SONGS", tmp_path / "songs")
     monkeypatch.setattr(inputs, "USER_DIR", tmp_path / "inputs")
 
 
@@ -92,6 +93,29 @@ def test_play_along_through_web_midi(tmp_path):
     rt.midi_message([0x80, 60, 0])
     rt.step()
     assert call(rt, "GET", "/api/state")[1]["keys"][60 - 21] == "#000000"
+
+
+def test_practise_a_song_through_web_midi(tmp_path):
+    bridge = FakeBridge()
+    bridge.device = S88
+    bridge.midi = "KOMPLETE KONTROL - 1"
+    rt = Runtime(bridge, settings_file=tmp_path / "settings.json")
+    assert "ode-to-joy" in [s["name"] for s in call(rt, "GET", "/api/info")[1]["songs"]]  # the built-in songs are there
+    assert call(rt, "POST", "/api/play", {"enabled": True})[0] == 200
+    assert call(rt, "POST", "/api/mode", {"mode": "song", "name": "twinkle-twinkle"})[0] == 200
+    rt.step()
+    orange, green = (2 << 2) | 2, (7 << 2) | 2
+    assert [s for s in bridge.sent if s[0] == 0x81][-1][1][60 - 21] == orange  # C4 is asked for, on the real keys
+    rt.midi_message([0x90, 60, 100])
+    rt.step()
+    rt.step()
+    assert [s for s in bridge.sent if s[0] == 0x81][-1][1][60 - 21] == green
+    assert call(rt, "GET", "/api/state")[1]["song"]["step"] == 1
+    # a MIDI file opened in the page is kept with the other files in the browser
+    data = "TVRoZAAAAAYAAAABAeBNVHJrAAAAFgCQPFCDYIA8AACQPlCDYIA+AAD/LwA="  # C4, then D4
+    code, res = call(rt, "POST", "/api/songs/import", {"name": "two notes.mid", "data": data})
+    assert code == 200 and res["name"] == "two notes"
+    assert call(rt, "POST", "/api/mode", {"mode": "song", "name": "two notes"})[1]["state"]["song"]["steps"] == 2
 
 
 def test_settings_survive_a_reload(tmp_path):
@@ -171,6 +195,7 @@ def test_site_build(tmp_path):
     names = zipfile.ZipFile(out / "kkleds.zip").namelist()
     assert "kkleds/browser.py" in names and "kkleds/profiles/komplete-kontrol-s-mk2.json" in names
     assert "kkleds/presets/split-keyboard.json" in names
+    assert "kkleds/song.py" in names and "kkleds/songs/ode-to-joy.json" in names  # songs work on the website too
     assert "kkleds/app.py" not in names and "kkleds/webui.py" not in names
 
     # The zipped package must work without the desktop-only bits a browser lacks.

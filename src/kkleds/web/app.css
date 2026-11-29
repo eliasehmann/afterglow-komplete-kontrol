@@ -96,7 +96,42 @@ input[type=range] { width: 200px; accent-color: var(--accent); }
 .editor .lbl { width: 70px; color: var(--muted); font-size: 13px; }
 .editor .lbl { flex: none; }
 .editor .lbl.auto { width: auto; }
-#scaler .lbl:not(.auto) { width: 86px; }
+#scaler .lbl:not(.auto), #songer .lbl:not(.auto) { width: 86px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { color: var(--muted); }
+.chips button.on { border-color: var(--accent); color: var(--text); }
+/* while a song is practised, the drawing's keys can be played with the mouse or a finger */
+.stage.playable .keys div { cursor: pointer; }
+/* a song's notes, falling onto the keys they are played with (drawn by app.js) */
+.roll { display: none; width: 100%; height: 320px; margin-bottom: 8px; border-radius: 10px; background: #0a0b0e; }
+.stage.playable .roll { display: block; }
+/* Practising: only the keys, with what to do above them and the controls below */
+.stage.playable .panel, .stage.playable .side { display: none; }
+.hud, .transport { display: none; }
+.stage.playable .hud { display: block; margin: -4px 0 14px; }
+.hudtop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.hud .title { font-size: 17px; font-weight: 700; }
+.legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 3px; }
+.score { display: flex; gap: 6px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.score > span { padding: 4px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface2); }
+.score b { color: var(--text); }
+.score .ok { color: var(--ok); } .score .bad { color: var(--bad); }
+.prompt { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; min-height: 62px; margin-top: 10px; text-align: center; }
+.prompt .say { font-size: 21px; font-weight: 700; }
+.prompt .now { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.prompt .now b { min-width: 42px; padding: 2px 10px; border-radius: 8px; background: var(--c); color: #0b0c0f; font-size: 17px; }
+.prompt .hint { flex-basis: 100%; font-size: 13px; }
+.stage.playable .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 14px; }
+.place { display: flex; flex: 1 1 100%; align-items: center; gap: 12px; }
+.place input[type=range] { flex: 1; width: auto; }
+.place .hint { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.keys .w { position: relative; }
+.stage.playable .keys .w[data-c]::after { content: attr(data-c); position: absolute; left: 0; right: 0; bottom: 6px; text-align: center;
+  font: 600 8px/1 system-ui, sans-serif; color: #0008; }
+.stage.playable .keys .w.lit { background: linear-gradient(color-mix(in srgb, var(--lit) 30%, #f4f4f2), var(--lit)); box-shadow: inset 0 -3px 0 #0003, 0 0 16px var(--lit); }
+.stage.playable .keys .b.lit { background: linear-gradient(color-mix(in srgb, var(--lit) 55%, #111), var(--lit)); box-shadow: 0 0 12px var(--lit); }
+#gIntro { margin: 0 0 14px; font-size: 13px; }
 .editor .live { color: var(--accent); font-size: 13px; font-weight: 600; }
 .editor .title { font-weight: 600; }
 .cols { display: flex; flex-wrap: wrap; gap: 8px; }

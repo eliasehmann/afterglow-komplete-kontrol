@@ -20,6 +20,7 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(btn, "STATE_DIR", tmp_path / "state")
     monkeypatch.setattr(library, "USER_PRESETS", tmp_path / "presets")
     monkeypatch.setattr(library, "USER_SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(library, "USER_SONGS", tmp_path / "songs")
     monkeypatch.setattr(inputs, "USER_DIR", tmp_path / "inputs")
 
 

@@ -24,6 +24,8 @@ def dispatch(engine: Engine, method: str, path: str, body: Optional[dict] = None
             return 200, engine.state()
         if path == "/api/design":
             return 200, engine.design()
+        if path == "/api/song/notes":
+            return 200, engine.song_notes()
         if path == "/api/previews":
             only = parse_qs(query).get("only")
             return 200, engine.previews(only[0].split(",") if only else None)
@@ -67,6 +69,14 @@ def dispatch(engine: Engine, method: str, path: str, body: Optional[dict] = None
                                               list(body.get("colors") or []), str(body.get("motion", "flow")))
         elif path == "/api/scenes/delete":
             engine.delete_scene(str(body.get("name", "")).strip())
+        elif path == "/api/song":
+            engine.song_control(body)
+        elif path == "/api/song/key":
+            engine.song_key(int(body.get("note", -1)), bool(body.get("down", True)))
+        elif path == "/api/songs/import":
+            extra["name"] = engine.import_song(str(body.get("name", "")), body.get("data"))
+        elif path == "/api/songs/delete":
+            extra["deleted"] = engine.delete_song(str(body.get("name", "")).strip())
         else:
             return 404, {"error": "not found"}
     except (ValueError, KeyError, TypeError, DeviceError) as e:

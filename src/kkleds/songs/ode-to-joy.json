@@ -1,0 +1,14 @@
+{
+  "title": "Ode to Joy",
+  "tempo": 100,
+  "parts": [
+    {
+      "name": "Right hand",
+      "notes": "E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | E4:1.5 D4:0.5 D4:2 | E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | D4:1.5 C4:0.5 C4:2 | D4 D4 E4 C4 | D4 E4:0.5 F4:0.5 E4 C4 | D4 E4:0.5 F4:0.5 E4 D4 | C4 D4 G3:2 | E4 E4 F4 G4 | G4 F4 E4 D4 | C4 C4 D4 E4 | D4:1.5 C4:0.5 C4:2"
+    },
+    {
+      "name": "Left hand",
+      "notes": "C3+G3:4 | G2+D3:4 | C3+G3:4 | G2+D3:4 | C3+G3:4 | G2+D3:4 | C3+G3:4 | G2+D3:2 C3+G3:2 | G2+D3:4 | C3+G3:4 | G2+D3:4 | C3+G3:2 G2:2 | C3+G3:4 | G2+D3:4 | C3+G3:4 | G2+D3:2 C3+E3+G3:2"
+    }
+  ]
+}

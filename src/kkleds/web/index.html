@@ -21,13 +21,34 @@
   </header>
   <div class="banner" id="banner" role="status"></div>
 
-  <section class="stage" id="stage" role="img" aria-label="A drawing of your keyboard that shows its lights. In the Paint tab, click or drag on it to colour keys.">
-    <div class="fit" id="fit">
+  <section class="stage" id="stage">
+    <div class="hud" id="hud">
+      <div class="hudtop">
+        <span class="title" id="gTitle"></span>
+        <span class="legend" id="gLegend"><span><i id="gDotL"></i>Left hand</span><span><i id="gDotR"></i>Right hand</span></span>
+        <span class="spacer"></span>
+        <span class="score" aria-label="How it is going"><span class="ok" title="Right notes">✓ <b id="gRightN">0</b></span><span class="bad" title="Wrong notes">✕ <b id="gWrongN">0</b></span><span class="miss" id="gMissedBox" title="Notes you let go by">missed <b id="gMissedN">0</b></span></span>
+        <button class="small ghost" id="gStop" title="Back to the lights from before">Close</button>
+      </div>
+      <div class="prompt"><span class="say" id="gStatus"></span><span class="now" id="gNow"></span><span class="hint" id="gSub"></span></div>
+    </div>
+    <div class="fit" id="fit" role="img" aria-label="A drawing of your keyboard that shows its lights. In the Paint tab, click or drag on it to colour keys.">
       <div class="panel" id="panel"></div>
       <div class="bed">
         <div class="side" id="side"></div>
-        <div class="keybed"><div class="leds" id="leds"></div><div class="keys" id="keys"></div></div>
+        <div class="keybed"><canvas class="roll" id="roll" aria-hidden="true"></canvas><div class="leds" id="leds"></div><div class="keys" id="keys"></div></div>
       </div>
+    </div>
+    <div class="transport" id="transport">
+      <div class="place"><input type="range" id="gPlace" min="0" max="1" step="0.1" value="0" aria-label="Place in the song"><span class="hint" id="gTime"></span></div>
+      <button class="primary" id="gPlay" hidden>Pause</button><button id="gRestart">Start again</button>
+      <span class="seg" id="gHow" role="radiogroup" aria-label="How the song goes on">
+        <button role="radio" data-wait="1" title="The song goes on when you have played the notes">Wait for me</button><button role="radio" data-wait="0" title="The song runs by itself">At tempo</button></span>
+      <label class="ctl" id="gSpeedCtl">Tempo <input type="range" id="gSpeed" min="0.25" max="2" step="0.05" value="1"><span id="gSpeedVal">100 %</span></label>
+      <span class="spacer"></span>
+      <span class="seg" id="gHand" role="radiogroup" aria-label="Hands">
+        <button role="radio" data-hand="both">Both hands</button><button role="radio" data-hand="left">Left</button><button role="radio" data-hand="right">Right</button></span>
+      <button class="ghost" id="gMore" aria-expanded="false" aria-controls="songer">Options</button>
     </div>
   </section>
 
@@ -37,6 +58,7 @@
       <button role="tab" id="tab-looks" data-tab="looks" aria-controls="view-looks">Looks</button>
       <button role="tab" id="tab-paint" data-tab="paint" aria-controls="view-paint">Paint</button>
       <button role="tab" id="tab-scale" data-tab="scale" aria-controls="view-scale">Scale guide</button>
+      <button role="tab" id="tab-songs" data-tab="songs" aria-controls="view-songs">Songs</button>
     </div>
     <span class="spacer"></span>
     <label class="ctl" id="speedCtl">Speed <input type="range" id="speed" min="0.2" max="3" step="0.1" value="1"></label>
@@ -95,6 +117,21 @@
         <button class="switch" id="sCheck" role="switch" aria-checked="false"><span class="tg"></span>Check what I play</button>
         <span class="hint">Right notes light up green, wrong notes red. Uses “Light up what I play”.</span></div>
     </section>
+  </section>
+
+  <section class="view" id="view-songs" role="tabpanel" aria-labelledby="tab-songs" hidden>
+    <section class="editor" id="songer">
+      <div class="row"><span class="title">Options</span><span class="spacer"></span><button class="small ghost" id="gLess">Done</button></div>
+      <div class="row" id="gPartRow"><span class="lbl">Tracks</span><div class="chips" id="gParts"></div></div>
+      <div class="row" id="gSplitCtl"><label class="lbl" for="gSplit">Hands</label><span class="ctl">The right hand starts at <select id="gSplit"></select></span></div>
+      <div class="row"><span class="lbl" id="gNextLbl">Lights</span><span class="seg" id="gNext" role="radiogroup" aria-labelledby="gNextLbl">
+          <button role="radio" data-next="0">Only what to play</button><button role="radio" data-next="1">Also what comes next, dim</button></span></div>
+      <div class="row"><span class="lbl">Left hand</span><div class="pal" id="gLeft"></div></div>
+      <div class="row"><span class="lbl">Right hand</span><div class="pal" id="gRight"></div></div>
+    </section>
+    <p class="hint" id="gIntro">Pick a song. Its notes fall onto the keyboard above, and the keys to play light up, here and on your keyboard.</p>
+    <div class="grid" id="songs"></div>
+    <input type="file" id="gFile" accept=".mid,.midi,.kar,.rmi,audio/midi,audio/x-midi" hidden>
   </section>
 
   <footer>
