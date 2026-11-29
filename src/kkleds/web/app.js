@@ -1039,7 +1039,8 @@ function musicSwatch(style) {  // a still picture of the style for its tile
 function buildMusic() {
   const m = info.music, grid = $("#musics"); grid.innerHTML = "";
   $("#mIntro").hidden = !m.available; $("#mNeedsApp").hidden = m.available;
-  $("#mWhy").textContent = WEB ? "A website can't hear what the computer is playing. Following the music is in the Windows app."
+  $("#mWhy").textContent = WEB ? "Music is available in the Windows app: there the lights follow whatever is playing on your computer. " +
+                                 "A website can't hear the computer's sound."
                                : "Following the music isn't available on this computer: it needs Windows.";
   $("#mGetApp").hidden = !WEB;
   m.styles.forEach(s => {

@@ -39,6 +39,9 @@ site: any web host with HTTPS works.
   look stays on the keyboard after you close it.
 - **After a reboot:** nothing happens until the page is opened again. Then it
   reconnects and restores the last look by itself.
+- **No Music tab that works:** following the music that plays on the computer
+  needs the app, because a website can't hear the computer's sound. The tab
+  is shown, says so, and offers the download.
 
 ## Build
 

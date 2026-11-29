@@ -24,6 +24,10 @@ change the Komplete Kontrol light guide colors (or colours), this is it.
   buttons.
 - **Scale guide:** lights up the notes of any scale, for practising.
 - **Play-along:** the keys you play light up.
+- **Songs:** open a MIDI file and practise it, with the notes falling onto the
+  keys.
+- **Music** (Windows app): the lights follow whatever music is playing on the
+  computer.
 
 It works without the Komplete Kontrol software or a DAW. Use the Windows app,
 or the website in Chrome or Edge with nothing to install.
@@ -65,7 +69,9 @@ Open **[eliasehmann.github.io/afterglow-komplete-kontrol](https://eliasehmann.gi
 in **Chrome or Edge**, click **Connect keyboard** and choose your Komplete
 Kontrol.
 
-- **Same features as the app**, as long as the tab is open.
+- **Same features as the app**, as long as the tab is open, with one
+  exception: **Music** (lights that follow what the computer is playing) is
+  only in the Windows app, because a website can't hear the computer's sound.
 - **When you close the tab,** a still look stays on the keyboard, but scenes
   stop.
 - **For lights that keep running** and come back after a restart, use the
@@ -80,7 +86,7 @@ Kontrol.
 | **Looks** | Ready-made static layouts and the ones you save. |
 | **Paint** | Colour every key, every touch strip light and every button yourself: just click or drag on the drawing of your keyboard. Tools: a brush (optionally in every octave at once), a range fill for splitting the keyboard into zones, a gradient between two colours, a colour picker, and undo. Save it as a look. |
 | **Scale guide** | Choose a key and a scale (major, minor, pentatonic, blues…) or a chord (major, minor, 7ths…). Its notes light up in every octave, in the colours you pick, with the root notes standing out. Switch on **Check what I play** to practise: right notes light up green, wrong notes red. |
-| **Music** | In the Windows app: the lights follow whatever music is playing on the computer. **Notes** lights every key when its own pitch sounds in the music; **Pulse** makes the whole keyboard beat with it; **Equalizer** shows the spectrum, bass on the left and treble on the right. Choose the colours, how sensitive it is, and which sound output to listen to. Nothing is recorded. |
+| **Music** | **Windows app only.** The lights follow whatever music is playing on the computer. **Notes** lights every key when its own pitch sounds in the music; **Pulse** makes the whole keyboard beat with it; **Equalizer** shows the spectrum, bass on the left and treble on the right. Choose the colours, how sensitive it is, and which sound output to listen to. Nothing is recorded. |
 | **Play** (songs) | Switch from **Lights** to **Play** at the top, then open a MIDI file (`.mid`) and practise it on the keys. The notes to play now light up (the ones after them too, dim, if you switch that on). With **Wait for me** the song goes on when you have played them; **At tempo** runs like the music, as slowly as you like. Choose one hand or both, and which tracks of the file. What you play lights up green if it's right and red if it's wrong. On the page, the notes fall onto the drawing of the keyboard as they come up. Three short songs are built in to try it. |
 | **Share** | Every scene and look you make has **Share link** and **Export file** in its … menu. Whoever opens the link sees it at once and can keep it. To add one someone gave you, use **… → Import** at the top. The link contains the whole look; nothing is uploaded anywhere. |
 | **Timers** | Under **…** at the top: a sleep timer that turns the lights off, a new scene every few minutes, quiet hours that dim the lights at night, and (in the Windows app) lights off while the PC is locked. |
