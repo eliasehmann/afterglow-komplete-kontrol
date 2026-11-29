@@ -1,0 +1,15 @@
+name: Suggest a feature
+description: An idea for a scene, a tool or anything else.
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to be able to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: When would you use it?
+      description: Practising, performing, streaming, decoration...

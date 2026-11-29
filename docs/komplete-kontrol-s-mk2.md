@@ -85,6 +85,27 @@ How we tested it:
 `kkleds buttons --list` prints the whole map. `buttons-probe` is only needed for
 other models.
 
+## Button presses: HID input reports (not mapped yet)
+
+The same HID interface reports button presses. Nothing arrives while the
+keyboard is idle (checked on an S88 MK2); reports come only when something
+changes. Which bit belongs to which button has not been mapped. To map it:
+
+```powershell
+kkleds input-probe --watch     # see what each press sends
+kkleds input-probe             # press each button when asked; saves ~/.kkleds/inputs/s88-mk2.json
+```
+
+With a map in place, Afterglow reads the reports and offers shortcuts: SHIFT
+plus PRESET left/right for the previous/next scene, SHIFT plus PRESET up/down
+for brightness, SHIFT + STOP for lights off, SHIFT + PLAY for "Light up what I
+play". If the map is the same on every S MK2, it belongs in the profile's
+`inputs` section so nobody else has to probe.
+
+Open questions: whether the keyboard sends these reports in the mode Afterglow
+puts it in (after the `0xA0` init), and whether SHIFT combinations already do
+something in the firmware.
+
 ## Windows notes
 
 - On Windows, hidapi pads a short report up to the interface's longest output

@@ -67,6 +67,10 @@ class _Base:
     def close(self) -> None:
         pass
 
+    def read_reports(self) -> List[bytes]:
+        """Input reports (button presses) that arrived since the last call. None by default."""
+        return []
+
 
 class HidDevice(_Base):
     def __init__(self, handle, info: dict, profile: Profile):
@@ -116,6 +120,10 @@ class HidDevice(_Base):
                 f"Could not open {path_str(chosen['path'])}: {e}. If NI software holds the "
                 "device, run scripts\\ni-services.ps1 stop (as admin) and try again."
             ) from e
+        try:
+            handle.set_nonblocking(1)  # read_reports() must never wait
+        except (OSError, IOError, AttributeError):
+            pass
         dev = cls(handle, chosen, profile)
         for report in profile.init:
             dev.write_report(report)
@@ -135,6 +143,15 @@ class HidDevice(_Base):
 
     def write_buttons(self, values: Sequence[ColorValue]) -> None:
         self.write_report(self.profile.buttons_report(values))
+
+    def read_reports(self, limit: int = 64) -> List[bytes]:
+        out = []
+        for _ in range(limit):
+            data = self._h.read(256)
+            if not data:
+                break
+            out.append(bytes(data))
+        return out
 
     def close(self) -> None:
         try:

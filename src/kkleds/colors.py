@@ -271,3 +271,42 @@ def gradient(stops: Sequence[ColorValue], count: int) -> List[ColorValue]:
         seg = min(int(t), segments - 1)
         out.append(lerp(stops[seg], stops[seg + 1], t - seg))
     return out
+
+
+def dim(value: ColorValue, max_level: int) -> ColorValue:
+    """The colour no brighter than palette level `max_level` (0 = dim, 1 = medium).
+
+    Palette colours are capped, not shifted, so dim keys stay visible next to
+    bright ones. True RGB colours are scaled by the same amount.
+    """
+    if max_level >= DEFAULT_BRIGHTNESS:
+        return value
+    if isinstance(value, Rgb):
+        k = (max_level + 1) / 3
+        return Rgb(round(value.r * k), round(value.g * k), round(value.b * k))
+    hue, level = split(value)
+    if hue is None or level <= max_level:
+        return value
+    return make(hue, max_level)  # also turns a pastel tint into the plain hue: there is no dim pastel
+
+
+def fade(value: ColorValue, k: float) -> ColorValue:
+    """The colour at strength k (1 = as it is, 0 = off), for things that fade out.
+    A palette colour steps down through its levels; it only goes dark at 0."""
+    if k <= 0:
+        return OFF
+    k = min(1.0, k)
+    if isinstance(value, Rgb):
+        return Rgb(round(value.r * k), round(value.g * k), round(value.b * k))
+    hue, level = split(value)
+    if hue is None:
+        return OFF
+    top = DEFAULT_BRIGHTNESS if level == PASTEL else level
+    if k >= 1.0:
+        return value
+    return make(hue, min(top, int(k * (top + 1))))
+
+
+def hex_of(value: ColorValue) -> str:
+    """The colour as "#rrggbb", the way the page draws it."""
+    return "#{:02x}{:02x}{:02x}".format(*preview(value))

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from .api import dispatch
@@ -32,13 +33,21 @@ def _to_js(data: bytes):
     return to_js(data)
 
 
+FIRST_SCENE = "aurora"  # what a first-time visitor sees playing
+
+
 class WebDevice(_Base):
     """Sends reports through the page's WebHID connection."""
 
-    def __init__(self, profile, bridge):
+    def __init__(self, profile, bridge, inbox=None):
         self.profile = profile
         self.bridge = bridge
+        self.inbox = inbox if inbox is not None else []  # input reports the page pushed in
         self.info = {"product_string": profile.name}
+
+    def read_reports(self):
+        reports, self.inbox[:] = list(self.inbox), []
+        return reports
 
     def write_report(self, data: bytes) -> None:
         data = bytes(data)
@@ -89,11 +98,17 @@ class Runtime:
     def __init__(self, bridge, settings_file=SETTINGS_FILE):
         self.bridge = bridge
         self.port: Optional[WebMidiPort] = None
-        self.engine = Engine(load_registry(), settings_file=settings_file, device_factory=self._open_device)
-        self.engine._open_play = self._open_play
+        self.inbox: List[bytes] = []  # the keyboard's button reports, for shortcuts
+        first_visit = not Path(settings_file).exists()
+        # Until a keyboard is connected the engine runs in preview mode: everything works on
+        # the page's drawing. That is also all there is in browsers without WebHID.
+        self.engine = Engine(load_registry(), dry_run=bridge.hidDevice() is None, settings_file=settings_file,
+                             device_factory=self._open_device, play_opener=self._open_play)
         # Play-along needs a MIDI permission click in the browser, so it starts off.
         self.engine.play["enabled"] = False
         self.engine.play_error = None
+        if first_visit:  # show what it does straight away instead of a dark keyboard
+            self.engine.set_mode({"mode": "scene", "scene": FIRST_SCENE})
 
     # -- keyboard -------------------------------------------------------------
     def _open_device(self, registry, requested, path):
@@ -103,14 +118,23 @@ class Runtime:
         profile = requested or registry.by_usb(int(d.vendorId), int(d.productId))
         if profile is None:
             raise DeviceError(f"{d.productName} isn't supported yet.")
-        dev = WebDevice(profile, self.bridge)
+        self.inbox.clear()
+        dev = WebDevice(profile, self.bridge, self.inbox)
         for report in profile.init:
             dev.write_report(report)
         return dev
 
     def hid_changed(self) -> None:
         """The page connected, lost or switched the keyboard."""
+        self.engine.dry_run = self.bridge.hidDevice() is None
         self.engine.connect()
+
+    def hid_input(self, report_id, data) -> None:
+        """The page received an input report (a button was pressed or released)."""
+        if hasattr(data, "to_py"):
+            data = data.to_py()
+        if len(self.inbox) < 256:  # nobody reading (shortcuts off): don't pile up
+            self.inbox.append(bytes([int(report_id) & 0xFF]) + bytes(int(x) & 0xFF for x in data))
 
     # -- play-along -------------------------------------------------------------
     def _open_play(self) -> Dict[str, Any]:

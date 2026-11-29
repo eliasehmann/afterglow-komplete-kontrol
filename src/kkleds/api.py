@@ -7,19 +7,26 @@ The local server (webui.py) and the web version (browser.py) both route every
 from __future__ import annotations
 
 from typing import Any, Optional, Tuple
+from urllib.parse import parse_qs
 
+from . import share
 from .device import DeviceError
 from .engine import Engine
 
 
 def dispatch(engine: Engine, method: str, path: str, body: Optional[dict] = None) -> Tuple[int, Any]:
+    """`path` may carry a query string (GET /api/previews?only=fire,ocean)."""
+    path, _, query = path.partition("?")
     if method == "GET":
         if path == "/api/info":
             return 200, engine.info()
         if path == "/api/state":
             return 200, engine.state()
+        if path == "/api/design":
+            return 200, engine.design()
         if path == "/api/previews":
-            return 200, engine.previews()
+            only = parse_qs(query).get("only")
+            return 200, engine.previews(only[0].split(",") if only else None)
         return 404, {"error": "not found"}
     body = body or {}
     try:
@@ -30,6 +37,12 @@ def dispatch(engine: Engine, method: str, path: str, body: Optional[dict] = None
             engine.set_buttons(body)
         elif path == "/api/play":
             engine.set_play(body)
+        elif path == "/api/brightness":
+            engine.set_brightness(str(body.get("level", "")))
+        elif path == "/api/auto":
+            engine.set_auto(body)
+        elif path == "/api/shortcuts":
+            engine.set_shortcuts(bool(body.get("enabled", True)))
         elif path == "/api/hold":
             engine.set_hold(body.get("hold", True))
         elif path == "/api/connect":
@@ -39,7 +52,16 @@ def dispatch(engine: Engine, method: str, path: str, body: Optional[dict] = None
         elif path == "/api/presets/save":
             extra["path"] = engine.save_preset(str(body.get("name", "")).strip())
         elif path == "/api/presets/delete":
-            engine.delete_preset(str(body.get("name", "")).strip())
+            extra["deleted"] = engine.delete_preset(str(body.get("name", "")).strip())
+        elif path == "/api/presets/import":
+            extra["path"] = engine.import_preset(str(body.get("name", "")).strip(), body.get("data"))
+        elif path == "/api/share/export":
+            item = engine.export_item(str(body.get("kind", "")), str(body.get("name", "")))
+            extra.update(item=item, token=share.encode(item))
+        elif path == "/api/share/open":
+            extra["item"] = engine.open_item(body.get("item"))
+        elif path == "/api/share/import":
+            extra["item"] = engine.import_item(body.get("item"))
         elif path == "/api/scenes/save":
             extra["path"] = engine.save_scene(str(body.get("name", "")).strip(),
                                               list(body.get("colors") or []), str(body.get("motion", "flow")))

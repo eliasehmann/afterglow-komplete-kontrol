@@ -431,7 +431,8 @@ class Custom(_Particles):
 
 SCENES: Dict[str, Type[Scene]] = {
     cls.id: cls
-    for cls in (Fire, Candle, Lava, Ocean, Aurora, Sunset, NightSky, Forest, Rain, Storm, Synthwave, Matrix, Rainbow, Breathe)
+    for cls in (Fire, Candle, Lava, Ocean, Aurora, Sunset, NightSky, Forest, Rain, Storm, Synthwave, Matrix, Rainbow,
+                Breathe)
 }
 
 

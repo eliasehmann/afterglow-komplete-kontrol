@@ -10,95 +10,74 @@ profile, so the engine works with any supported keyboard.
 from __future__ import annotations
 
 import json
+import random
 import re
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import buttons as btn
-from . import colors, midi, notes, scenes
-from .colors import ColorValue
+from . import colors, inputs, library, midi, notes, scenes, share
+from .colors import ColorValue, hex_of
 from .device import DeviceError, HidDevice, MemoryDevice
 from .effects import EFFECTS
+from .errors import EngineError
 from .layout import Frame
+from .library import list_custom_scenes, list_presets
+from .previews import ScenePreviews
 from .profile import DEFAULT_DRY_RUN, Profile, Registry
 
-PRESETS_DIR = Path(__file__).parent / "presets"  # built-in looks (shipped with the package)
-USER_PRESETS = Path.home() / ".kkleds" / "presets"
-USER_SCENES = Path.home() / ".kkleds" / "scenes"
+__all__ = ["Engine", "EngineError", "hex_of", "list_custom_scenes", "list_presets", "value"]
+
 SETTINGS_FILE = Path.home() / ".kkleds" / "settings.json"
 HOLD_INTERVAL = 1.0       # re-send static looks this often, so NI software can't overwrite them
 RECONNECT_INTERVAL = 2.0  # look for an unplugged keyboard this often
 SCENE_FPS = 30.0
+MAX_LOOK_BYTES = 64_000  # a look is a few hundred bytes; anything huge isn't one
 STATIC_MODES = ("off", "solid", "gradient", "scale", "piano", "layers", "custom", "preset")
+_LEVEL_CAP = {"low": 0, "medium": 1, "high": 2}  # brightness -> highest palette level sent
+# How pressed keys light up ("Light up what I play").
+PLAY_STYLES = ("plain", "velocity", "ripple", "trail")
+RIPPLE_SPEED = 45.0  # keys per second, in both directions
+RIPPLE_LIFE = 0.7    # seconds until a ripple has faded out
+TRAIL_LIFE = 0.9     # seconds a released key takes to fade out
+RIGHT, WRONG = colors.make("green"), colors.make("red")  # practice: notes in / outside the scale
+AUTO_INTERVAL = 2.0  # seconds between looks at the lock screen and the clock
+_CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 STRIP_MODES = ("off", "solid", "gradient", "rainbow", "bar", "mirror", "meter")
-_PRESET_NAME = re.compile(r"^[A-Za-z0-9 _.-]{1,60}$")
-
-
-class EngineError(ValueError):
-    pass
 
 
 def value(spec) -> ColorValue:
     return btn.parse_value(spec)
 
 
-def hex_of(v: ColorValue) -> str:
-    return "#{:02x}{:02x}{:02x}".format(*colors.preview(v))
-
-
-def _preset_path(name: str) -> Optional[Path]:
-    if not _PRESET_NAME.match(name or "") or ".." in name:
-        raise EngineError(f"bad preset name {name!r}")
-    for d in (USER_PRESETS, PRESETS_DIR):
-        p = d / f"{name}.json"
-        if p.is_file():
-            return p
-    return None
-
-
-def list_presets() -> List[Dict[str, str]]:
-    seen, out = set(), []
-    for d, source in ((USER_PRESETS, "saved"), (PRESETS_DIR, "built-in")):
-        if not d.is_dir():
-            continue
-        for p in sorted(d.glob("*.json")):
-            if p.stem in seen:
-                continue
-            seen.add(p.stem)
-            try:
-                title = json.loads(p.read_text(encoding="utf-8")).get("name") or p.stem
-            except (OSError, ValueError, AttributeError):
-                title = p.stem
-            out.append({"name": p.stem, "title": title, "source": source})
-    return out
-
-
-def list_custom_scenes() -> List[Dict[str, Any]]:
-    out = []
-    if USER_SCENES.is_dir():
-        for p in sorted(USER_SCENES.glob("*.json")):
-            try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-                cols = list(data["colors"])
-                swatch = [hex_of(colors.parse(c)) for c in cols]
-                out.append({"name": p.stem, "colors": cols, "motion": data.get("motion", "flow"), "swatch": swatch})
-            except (OSError, ValueError, KeyError, TypeError):
-                continue
-    return out
-
-
 class Engine:
     def __init__(self, registry: Registry, profile: Optional[Profile] = None, dry_run: bool = False,
-                 path: Optional[str] = None, settings_file: Optional[Path] = None, device_factory=None):
+                 path: Optional[str] = None, settings_file: Optional[Path] = None, device_factory=None,
+                 play_opener=None, lock_probe=None):
         self.settings_file = settings_file  # None = don't remember anything (tests, CLI dry runs)
         # device_factory(registry, profile, path) -> device: lets something other than USB HID
         # provide the keyboard (the web version uses WebHID). Raises DeviceError if none.
         self.device_factory = device_factory
+        # play_opener() -> the play-along state with an open MIDI input: lets something other
+        # than mido provide the notes (the web version uses Web MIDI). Raises EngineError.
+        self.play_opener = play_opener
+        # lock_probe() -> True while the PC's screen is locked (the desktop app passes one in).
+        self.lock_probe = lock_probe
+        self.now_local = datetime.now  # the time of day, for quiet hours (replaced in tests)
+        # Things the lights do by themselves: see set_auto().
+        self.auto: Dict[str, Any] = {"lock_off": False, "quiet": {"enabled": False, "from": "22:00", "to": "07:00"},
+                                     "shuffle": {"enabled": False, "minutes": 5}}
+        self._sleep_at: Optional[float] = None    # sleep timer: lights off at this moment
+        self._shuffle_at: Optional[float] = None  # next change of scene
+        self._blank = False                       # dark because the screen is locked
+        self._quiet = False                       # dimmed because it's quiet hours
+        self._auto_checked = -1e9
         self.registry = registry
         self.requested = profile
-        self._preview_lock = threading.Lock()  # tile previews don't need (or block) the device lock
+        self._previews = ScenePreviews()
         self.dry_run = dry_run
         self.path = path
         self.lock = threading.RLock()
@@ -106,6 +85,7 @@ class Engine:
         self.profile: Profile = profile or registry.get(DEFAULT_DRY_RUN)
         self.error: Optional[str] = None
         self.hold = True
+        self.brightness = "high"  # low / medium / high: dims everything, in every mode
         self.mode: Dict[str, Any] = {"mode": "off"}
         self.last_static: Dict[str, Any] = {"mode": "off"}
         self.keys: List[ColorValue] = []
@@ -123,8 +103,15 @@ class Engine:
         self._base_cache: Optional[List[ColorValue]] = None  # last scene/animation frame
         self._base_t = 0.0
         # "Light up what I play": settings, and the open MIDI port while it's on
-        self.play: Dict[str, Any] = {"enabled": False, "velocity": False, "color": "white", "port": None}
+        self.play: Dict[str, Any] = {"enabled": False, "style": "plain", "velocity": False, "color": "white",
+                                     "port": None}
         self._play: Optional[Dict[str, Any]] = None
+        # Practice: with a scale or chord showing and "check" on, the pitch classes that are
+        # right. Pressed keys then light green or red instead of the play-along colour.
+        self._right_notes: Optional[frozenset] = None
+        # Shortcuts on the keyboard's own buttons (see inputs.py); None until its buttons are mapped.
+        self.shortcuts_on = True
+        self._shortcuts: Optional[inputs.Shortcuts] = None
         self.play_error: Optional[str] = None
         self._dirty = False
         self._last_save = 0.0
@@ -149,17 +136,37 @@ class Engine:
         if isinstance(data.get("last_static"), dict):
             self.last_static = data["last_static"]
         self.hold = bool(data.get("hold", True))
+        if data.get("brightness") in scenes.BRIGHTNESS:
+            self.brightness = data["brightness"]
+        self.shortcuts_on = bool(data.get("shortcuts", True))
+        if isinstance(data.get("auto"), dict):
+            try:
+                self._merge_auto(data["auto"])
+            except (ValueError, TypeError, AttributeError):
+                pass
         if isinstance(data.get("play"), dict):
             # Only on/off and the MIDI port come back; the look of pressed keys (white)
             # isn't taken from older saved settings.
-            self.play.update({k: v for k, v in data["play"].items() if k in ("enabled", "port")})
+            saved = data["play"]
+            self.play.update({k: v for k, v in saved.items() if k in ("enabled", "port")})
+            # Style and colour come back only from settings that have a style: files written
+            # before styles existed could hold velocity colours nobody chose.
+            if saved.get("style") in PLAY_STYLES:
+                self.play["style"] = saved["style"]
+                self.play["velocity"] = saved["style"] == "velocity"
+                try:
+                    value(saved.get("color") or "white")
+                    self.play["color"] = saved.get("color") or "white"
+                except (ValueError, TypeError, AttributeError):
+                    pass
 
     def _save_settings(self) -> None:
         self._dirty = False
         if not self.settings_file:
             return
         mode = self.mode if self.mode.get("mode") != "follow" else self.last_static
-        data = {"mode": mode, "last_static": self.last_static, "hold": self.hold, "play": self.play}
+        data = {"mode": mode, "last_static": self.last_static, "hold": self.hold, "play": self.play,
+                "brightness": self.brightness, "shortcuts": self.shortcuts_on, "auto": self.auto}
         path = Path(self.settings_file)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,6 +199,10 @@ class Engine:
                 self.error = str(e)
                 self.profile = self.requested or self.profile
             p = self.profile
+            found = inputs.load_for(p)
+            self._shortcuts = inputs.Shortcuts(found) if found else None
+            if self._shortcuts is not None and not self._shortcuts.usable:
+                self._shortcuts = None
             self.keys = [colors.OFF] * p.key_count
             self._buttons = None
             if p.buttons:
@@ -227,6 +238,7 @@ class Engine:
     def set_mode(self, spec: Dict[str, Any]) -> None:
         with self.lock:
             self._apply_mode(dict(spec))
+            self._shuffle_at = None  # chosen by hand: shuffle waits a full interval again
             self._push_now()
 
     def _push_now(self) -> None:
@@ -243,6 +255,7 @@ class Engine:
         self._base_cache = None
         self._dirty = True
         if m == "scene":
+            self._right_notes = None
             self._start_scene(spec)
             return
         if self.profile.light_guide is None:
@@ -262,6 +275,10 @@ class Engine:
             self.keys = list(frame.keys)
             self.mode = spec
             self.last_static = spec
+            self._right_notes = None
+            if m == "scale" and spec.get("check"):
+                root = notes.pitch_class(spec.get("root", "C"))
+                self._right_notes = frozenset((root + i) % 12 for i in self._scale_intervals(spec))
         elif m == "animate":
             name = spec.get("effect", "rainbow")
             if name not in EFFECTS:
@@ -273,6 +290,7 @@ class Engine:
             self._close_follow()
             self._scene = None
             self._gen, self._fps, self.mode = gen, fps, spec
+            self._right_notes = None
         elif m == "follow":
             base = self._build_static(spec.get("base") or self.last_static)
             self._close_follow()
@@ -286,7 +304,14 @@ class Engine:
     def _start_scene(self, spec: Dict[str, Any]) -> None:
         scene_id = spec.get("scene", "fire")
         speed = max(0.0, min(4.0, float(spec.get("speed", 1.0))))
-        brightness = scenes.brightness_factor(spec.get("brightness", "high"))
+        # Brightness is one setting for everything (set_brightness). A scene spec may still
+        # name a level, which sets it, or give a number 0..1 for that scene alone.
+        given = spec.get("brightness")
+        scenes.brightness_factor(given if given is not None else self.brightness)  # validates
+        if isinstance(given, str):
+            self.brightness = given
+        brightness = given if isinstance(given, (int, float)) else scenes.brightness_factor(self._level())
+        brightness = scenes.brightness_factor(brightness)
         custom = None
         if scene_id == "custom":
             specs = list(spec["colors"]) if spec.get("colors") is not None else ["red", "blue"]
@@ -306,39 +331,218 @@ class Engine:
             current["obj"].configure(custom["rgb"], custom["motion"])
         self._close_follow()
         self._gen = None
-        self.mode = {"mode": "scene", "scene": scene_id, "speed": speed, "brightness": spec.get("brightness", "high")}
+        self.mode = {"mode": "scene", "scene": scene_id, "speed": speed,
+                     "brightness": self.brightness if given is None or isinstance(given, str) else given}
         if custom:
             self.mode.update(colors=custom["colors"], motion=custom["motion"], name=spec.get("name"))
 
+    def set_brightness(self, level: str) -> None:
+        """Dim everything: keys, buttons and touch strip, whatever is showing."""
+        if level not in scenes.BRIGHTNESS:
+            raise EngineError(f"brightness must be one of: {', '.join(scenes.BRIGHTNESS)}")
+        with self.lock:
+            self.brightness = level
+            if self._scene is not None:
+                self.mode["brightness"] = level
+            self._brightness_changed()
+            self._dirty = True
+            self._push_now()
+
+    def _level(self) -> str:
+        """The brightness in effect: what was set, or low during quiet hours."""
+        return "low" if self._quiet else self.brightness
+
+    def _brightness_changed(self) -> None:
+        if self._scene is not None:  # scenes fade smoothly within the level instead of being cut off
+            self._scene["brightness"] = scenes.brightness_factor(self._level())
+        self._base_cache = None
+
+    def _shown(self, values: List[ColorValue]) -> List[ColorValue]:
+        """What goes to the LEDs: dimmed to the brightness, or dark while the screen is locked."""
+        return [colors.OFF] * len(values) if self._blank else self._dimmed(values)
+
+    def _dimmed(self, values: List[ColorValue]) -> List[ColorValue]:
+        """What actually goes to the LEDs at the current brightness."""
+        cap = _LEVEL_CAP[self._level()]
+        return values if cap >= colors.DEFAULT_BRIGHTNESS else [colors.dim(v, cap) for v in values]
+
+    # ------------------------------------------------------------------ what the lights do by themselves
+    def _merge_auto(self, spec: Dict[str, Any]) -> None:
+        """Check and take over the parts of `spec` that are there. Raises before changing anything."""
+        new = json.loads(json.dumps(self.auto))
+        if "lock_off" in spec:
+            new["lock_off"] = bool(spec["lock_off"])
+        quiet = spec.get("quiet") or {}
+        if "enabled" in quiet:
+            new["quiet"]["enabled"] = bool(quiet["enabled"])
+        for key in ("from", "to"):
+            if key in quiet:
+                if not _CLOCK.match(str(quiet[key])):
+                    raise EngineError(f"{quiet[key]!r} isn't a time of day like 22:30")
+                new["quiet"][key] = str(quiet[key])
+        shuffle = spec.get("shuffle") or {}
+        if "enabled" in shuffle:
+            new["shuffle"]["enabled"] = bool(shuffle["enabled"])
+        if "minutes" in shuffle:
+            minutes = float(shuffle["minutes"])
+            if not 0.5 <= minutes <= 600:
+                raise EngineError("shuffle can change the scene every 0.5 to 600 minutes")
+            new["shuffle"]["minutes"] = minutes
+        self.auto = new
+
+    def set_auto(self, spec: Dict[str, Any]) -> None:
+        """Sleep timer, lights off while the PC is locked, quiet hours and shuffle.
+
+        {"sleep_minutes": 30}  lights off in 30 minutes (0 cancels)
+        {"lock_off": true}     dark while the screen is locked, back at unlock
+        {"quiet": {"enabled": true, "from": "22:00", "to": "07:00"}}  low brightness between these times
+        {"shuffle": {"enabled": true, "minutes": 5}}  another scene every few minutes, while a scene plays
+        """
+        with self.lock:
+            sleep = spec.get("sleep_minutes")
+            if sleep is not None:
+                sleep = float(sleep)
+                if not 0 <= sleep <= 24 * 60:
+                    raise EngineError("the sleep timer takes 0 to 1440 minutes")
+            self._merge_auto(spec)
+            if sleep is not None:
+                self._sleep_at = time.monotonic() + sleep * 60 if sleep > 0 else None
+            self._shuffle_at = None
+            self._auto_checked = -1e9  # look at lock and quiet hours again straight away
+            self._dirty = True
+
+    def _quiet_hours_now(self) -> bool:
+        q = self.auto["quiet"]
+        if not q["enabled"]:
+            return False
+        now = self.now_local()
+        minute = now.hour * 60 + now.minute
+        start, end = (int(t[:2]) * 60 + int(t[3:]) for t in (q["from"], q["to"]))
+        return start <= minute < end if start <= end else (minute >= start or minute < end)  # may span midnight
+
+    def _automation(self, now: float) -> None:
+        if self._sleep_at is not None and now >= self._sleep_at:
+            self._sleep_at = None
+            self.all_off()
+        if now - self._auto_checked >= AUTO_INTERVAL:  # these two change rarely: no need to ask every frame
+            self._auto_checked = now
+            blank = bool(self.auto["lock_off"] and self.lock_probe is not None and self.lock_probe())
+            if blank != self._blank:
+                self._blank = blank
+            quiet = self._quiet_hours_now()
+            if quiet != self._quiet:
+                self._quiet = quiet
+                self._brightness_changed()
+        shuffle = self.auto["shuffle"]
+        if not shuffle["enabled"] or self.mode.get("mode") != "scene":
+            self._shuffle_at = None
+        elif self._shuffle_at is None:
+            self._shuffle_at = now + shuffle["minutes"] * 60
+        elif now >= self._shuffle_at:
+            current = (self.mode.get("scene"), self.mode.get("name"))
+            others = [s for s in self.scene_order() if (s["scene"], s.get("name")) != current]
+            if others:
+                spec = dict(random.choice(others), speed=self.mode.get("speed", 1.0))
+                try:
+                    self._apply_mode(spec)
+                except ValueError:
+                    pass  # a saved scene that no longer loads: try another one next time
+            self._shuffle_at = now + shuffle["minutes"] * 60
+
     # ------------------------------------------------------------------ your own scenes
     def save_scene(self, name: str, colours: List[str], motion: str) -> str:
-        if not _PRESET_NAME.match(name or "") or ".." in name:
-            raise EngineError("scene names may use letters, numbers, spaces, - _ and .")
-        if motion not in scenes.Custom.MOTIONS:
-            raise EngineError(f"unknown motion {motion!r}")
-        scenes.custom_colours(colours)  # validates
-        USER_SCENES.mkdir(parents=True, exist_ok=True)
-        path = USER_SCENES / f"{name}.json"
-        path.write_text(json.dumps({"name": name, "colors": list(colours), "motion": motion}, indent=2) + "\n",
-                        encoding="utf-8")
-        return str(path)
-
-    def delete_preset(self, name: str) -> None:
-        """Delete one of your saved looks (built-in presets can't be deleted)."""
-        if not _PRESET_NAME.match(name or "") or ".." in name:
-            raise EngineError(f"bad look name {name!r}")
-        path = USER_PRESETS / f"{name}.json"
-        if not path.is_file():
-            raise EngineError(f"no saved look named {name!r}")
-        path.unlink()
+        return library.write_scene(name, colours, motion)
 
     def delete_scene(self, name: str) -> None:
-        if not _PRESET_NAME.match(name or "") or ".." in name:
-            raise EngineError(f"bad scene name {name!r}")
-        path = USER_SCENES / f"{name}.json"
-        if not path.is_file():
+        library.delete_scene(name)
+
+    def delete_preset(self, name: str) -> Dict[str, Any]:
+        return library.delete_preset(name)
+
+    def import_preset(self, name: str, data: Any) -> str:
+        """Save a look that came from outside (an undone delete, a file, a link) after checking
+        that every layer and button colour in it is something the engine understands."""
+        library.check_name(name, "look")
+        if not isinstance(data, dict) or len(json.dumps(data)) > MAX_LOOK_BYTES:
+            raise EngineError("that isn't a look Afterglow can read")
+        layers = data.get("layers", [])
+        if not isinstance(layers, list) or not all(isinstance(layer, dict) for layer in layers):
+            raise EngineError("that isn't a look Afterglow can read")
+        try:
+            if self.profile.light_guide is not None:
+                Frame(self.profile).apply_preset({"layers": [self._normalise_layer(layer) for layer in layers]})
+            if data.get("buttons") is not None and self.profile.buttons is not None:
+                btn.ButtonFrame(self.profile.buttons).apply(data["buttons"])
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise EngineError(f"that look has something Afterglow can't read: {e}") from e
+        clean = {"name": str(data.get("name") or name)[:60], "layers": layers}
+        if data.get("buttons") is not None:
+            clean["buttons"] = data["buttons"]
+        return library.write_preset(name, clean)
+
+    # ------------------------------------------------------------------ sharing (see share.py)
+    def export_item(self, kind: str, name: str) -> Dict[str, Any]:
+        """One of your scenes or looks as a shareable item."""
+        if kind == "scene":
+            for c in list_custom_scenes():
+                if c["name"] == name:
+                    return share.check({"kind": "scene", "name": name, "colors": c["colors"], "motion": c["motion"]})
             raise EngineError(f"no saved scene named {name!r}")
-        path.unlink()
+        if kind == "look":
+            data = library.read_preset(name)
+            return share.check({"kind": "look", "name": data.get("name") or name, "data": data})
+        raise EngineError(f"can't share a {kind!r}")
+
+    def _checked_item(self, item: Any) -> Dict[str, Any]:
+        """A shared item from outside, fully validated for this keyboard."""
+        item = share.decode(item)
+        if item["kind"] == "scene":
+            if item["motion"] not in scenes.Custom.MOTIONS:
+                raise EngineError(f"unknown motion {item['motion']!r}")
+            try:
+                scenes.custom_colours(item["colors"])
+            except (ValueError, TypeError, AttributeError) as e:
+                raise EngineError(f"that scene has something Afterglow can't read: {e}") from e
+            return item
+        data = item["data"]
+        layers = data.get("layers")
+        if (not isinstance(layers, list) or not all(isinstance(layer, dict) for layer in layers)
+                or len(json.dumps(data)) > MAX_LOOK_BYTES):
+            raise EngineError(share.NOT_OURS)
+        try:
+            item["data"]["layers"] = layers = [self._normalise_layer(layer) for layer in layers]
+            if self.profile.light_guide is not None:
+                Frame(self.profile).apply_preset({"layers": layers})
+            if data.get("buttons") is not None and self.profile.buttons is not None:
+                btn.ButtonFrame(self.profile.buttons).apply(data["buttons"])
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            raise EngineError(f"that look has something Afterglow can't read: {e}") from e
+        return item
+
+    def open_item(self, item: Any) -> Dict[str, str]:
+        """Show a shared item on the keyboard without saving it."""
+        item = self._checked_item(item)
+        with self.lock:
+            if item["kind"] == "scene":
+                self._apply_mode({"mode": "scene", "scene": "custom", "colors": item["colors"],
+                                  "motion": item["motion"], "name": None})
+            else:
+                self._apply_mode({"mode": "layers", "layers": item["data"]["layers"], "name": item["name"]})
+                if item["data"].get("buttons") is not None and self.profile.buttons is not None:
+                    self._buttons = btn.ButtonFrame(self.profile.buttons).apply(item["data"]["buttons"])
+                    self.strip_mode = {"mode": "static"}
+            self._push_now()
+        return {"kind": item["kind"], "name": item["name"]}
+
+    def import_item(self, item: Any) -> Dict[str, str]:
+        """Save a shared item as one of your own. A name that's taken gets a number."""
+        item = self._checked_item(item)
+        name = library.free_name(item["kind"], item["name"])
+        if item["kind"] == "scene":
+            library.write_scene(name, item["colors"], item["motion"])
+        else:
+            self.import_preset(name, dict(item["data"], name=name))
+        return {"kind": item["kind"], "name": name}
 
     def _scene_tick(self, now: float) -> List[ColorValue]:
         s = self._scene
@@ -363,7 +567,7 @@ class Engine:
             f.scale(
                 f.select(spec.get("keys") or "all"),
                 notes.pitch_class(spec.get("root", "C")),
-                notes.scale(spec.get("scale", "major")),
+                self._scale_intervals(spec),
                 value(spec.get("color", "white:1")),
                 value(spec["root_color"]) if spec.get("root_color") else None,
                 value(spec["other"]) if spec.get("other") else None,
@@ -372,15 +576,22 @@ class Engine:
             f.paint(f.select("white"), value(spec.get("white", "white:0")))
             f.paint(f.select("black"), value(spec.get("black", "blue")))
         elif m == "layers":
-            f.apply_preset({"layers": [self._normalise_layer(l) for l in spec.get("layers") or []]})
+            f.apply_preset({"layers": [self._normalise_layer(layer) for layer in spec.get("layers") or []]})
         elif m == "custom":
             for i, v in enumerate((spec.get("keys") or [])[: len(f.keys)]):
                 f.keys[i] = colors.OFF if v in (None, "") else value(v)
         elif m == "preset":
-            f.apply_preset(self._read_preset(spec.get("name", "")))
+            f.apply_preset(library.read_preset(spec.get("name", "")))
         else:
             raise EngineError(f"{m!r} is not a static mode")
         return f
+
+    @staticmethod
+    def _scale_intervals(spec: Dict[str, Any]):
+        """The notes of a "scale" mode: a scale, or with "chord" the notes of a chord."""
+        if spec.get("chord"):
+            return notes.chord(spec["chord"])
+        return notes.scale(spec.get("scale", "major"))
 
     @staticmethod
     def _normalise_layer(layer: Dict[str, Any]) -> Dict[str, Any]:
@@ -393,15 +604,8 @@ class Engine:
             out["gradient"] = [colors.describe(value(c)) for c in out["gradient"]]
         return out
 
-    def _read_preset(self, name: str) -> Dict[str, Any]:
-        path = _preset_path(name)
-        if path is None:
-            raise EngineError(f"no preset named {name!r}")
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {"layers": data}
-
     def _apply_preset_buttons(self, spec: Dict[str, Any]) -> None:
-        data = self._read_preset(spec.get("name", ""))
+        data = library.read_preset(spec.get("name", ""))
         if "buttons" in data and self.profile.buttons:
             self._buttons = btn.ButtonFrame(self.profile.buttons).apply(data["buttons"])
             self.strip_mode = {"mode": "static"}
@@ -461,13 +665,22 @@ class Engine:
 
     # ------------------------------------------------------------------ "light up what I play"
     def set_play(self, spec: Dict[str, Any]) -> None:
-        """Turn the play-along overlay on/off; it lights pressed keys on top of any mode."""
+        """Turn the play-along overlay on/off and choose how pressed keys light up
+        (style: plain, velocity, ripple or trail; color). It lies on top of any mode."""
         with self.lock:
-            for k in ("velocity", "color", "port"):
-                if k in spec:
-                    self.play[k] = spec[k]
+            style = spec.get("style")
+            if style is None and "velocity" in spec:  # older callers: velocity true/false
+                style = "velocity" if spec["velocity"] else ("plain" if self.play["style"] == "velocity" else None)
+            if style is not None and style not in PLAY_STYLES:
+                raise EngineError(f"unknown style {style!r}; choose from: {', '.join(PLAY_STYLES)}")
             if "color" in spec:
-                value(spec["color"])  # validate
+                value(spec["color"])  # validate before anything is changed
+                self.play["color"] = spec["color"]
+            if "port" in spec:
+                self.play["port"] = spec["port"]
+            if style is not None:
+                self.play["style"] = style
+                self.play["velocity"] = style == "velocity"
             enabled = bool(spec.get("enabled", self.play["enabled"]))
             if enabled:
                 if self._play is None or "port" in spec:
@@ -481,6 +694,8 @@ class Engine:
             self._push_now()
 
     def _open_play(self) -> Dict[str, Any]:
+        if self.play_opener is not None:
+            return self.play_opener()
         mido = midi.load_mido()
         name = midi.pick_port(self.play.get("port") or None)
         try:
@@ -514,6 +729,16 @@ class Engine:
             self._close_play()
             self.play_error = f"Lost the MIDI input: {e}"
             return keys
+        style = self.play.get("style", "plain")
+        colour = value(self.play.get("color") or "white")
+        ripples: List[tuple] = p.setdefault("ripples", [])   # (key, started, colour)
+        fading: Dict[int, tuple] = p.setdefault("fading", {})  # key -> (released, colour)
+
+        def release(i: int) -> None:
+            was = p["lit"].pop(i, None)
+            if was is not None and style == "trail":
+                fading[i] = (now, was)
+
         for msg in messages:
             if msg.type in ("note_on", "note_off"):
                 i = msg.note - lowest
@@ -521,22 +746,40 @@ class Engine:
                     continue
                 if msg.type == "note_on" and msg.velocity > 0:
                     p["sustained"].discard(i)
-                    p["lit"][i] = (colors.make(midi.velocity_hue(msg.velocity)) if self.play.get("velocity")
-                                   else value(self.play.get("color") or "white"))
+                    fading.pop(i, None)
+                    if self._right_notes is not None:  # practising: right or wrong, whatever the style
+                        p["lit"][i] = RIGHT if msg.note % 12 in self._right_notes else WRONG
+                    else:
+                        p["lit"][i] = colors.make(midi.velocity_hue(msg.velocity)) if style == "velocity" else colour
+                    if style == "ripple" and self._right_notes is None:
+                        ripples.append((i, now, colour))
                     self._meter = (msg.velocity, now)
                 elif p["pedal"]:
                     p["sustained"].add(i)
                 else:
-                    p["lit"].pop(i, None)
+                    release(i)
             elif msg.type == "control_change" and msg.control == 64:
                 p["pedal"] = msg.value >= 64
                 if not p["pedal"]:
                     for i in p["sustained"]:
-                        p["lit"].pop(i, None)
+                        release(i)
                     p["sustained"].clear()
-        if not p["lit"]:
+        ripples[:] = [r for r in ripples if now - r[1] < RIPPLE_LIFE]
+        for i in [i for i, (t0, _c) in fading.items() if now - t0 >= TRAIL_LIFE]:
+            del fading[i]
+        if not (p["lit"] or ripples or fading):
             return keys
         keys = list(keys)
+        for i, (t0, c) in fading.items():
+            keys[i] = colors.fade(c, 1.0 - (now - t0) / TRAIL_LIFE)
+        for origin, t0, c in ripples:  # two fronts run outwards, each with a dimmer key behind it
+            age = now - t0
+            reach, strength = age * RIPPLE_SPEED, 1.0 - age / RIPPLE_LIFE
+            for side in (-1, 1):
+                head = round(origin + side * reach)
+                for j, k in ((head, strength), (head - side, strength * 0.5)):
+                    if 0 <= j < count and j != origin and (j - origin) * side > 0:
+                        keys[j] = colors.fade(c, k)
         for i, c in p["lit"].items():
             keys[i] = c
         return keys
@@ -612,6 +855,52 @@ class Engine:
             self.hold = bool(hold)
             self._dirty = True
 
+    # ------------------------------------------------------------------ shortcuts on the keyboard's buttons
+    def set_shortcuts(self, enabled: bool) -> None:
+        with self.lock:
+            self.shortcuts_on = bool(enabled)
+            self._dirty = True
+
+    def _poll_shortcuts(self) -> None:
+        """Read the keyboard's button presses and do what they are bound to."""
+        if self._shortcuts is None or not self.shortcuts_on or self.dev is None:
+            return
+        for report in self.dev.read_reports():
+            for action in self._shortcuts.feed(report):
+                try:
+                    self.do_action(action)
+                except ValueError:
+                    pass  # e.g. play-along without MIDI: a button press shouldn't raise
+
+    def scene_order(self) -> List[Dict[str, Any]]:
+        """Every scene as a mode spec, in the order the page shows them: built-in, then yours."""
+        order = [{"mode": "scene", "scene": sid} for sid in scenes.SCENES if sid != "custom"]
+        order += [{"mode": "scene", "scene": "custom", "colors": c["colors"], "motion": c["motion"], "name": c["name"]}
+                  for c in list_custom_scenes()]
+        return order
+
+    def do_action(self, action: str) -> None:
+        with self.lock:
+            if action in ("next_scene", "previous_scene"):
+                order = self.scene_order()
+                now = (self.mode.get("scene"), self.mode.get("name")) if self.mode.get("mode") == "scene" else None
+                at = next((i for i, s in enumerate(order) if (s["scene"], s.get("name")) == now), None)
+                step = 1 if action == "next_scene" else -1
+                spec = dict(order[0 if at is None else (at + step) % len(order)])
+                if self.mode.get("mode") == "scene":
+                    spec["speed"] = self.mode.get("speed", 1.0)
+                self.set_mode(spec)
+            elif action in ("brighter", "dimmer"):
+                levels = list(scenes.BRIGHTNESS)
+                at = levels.index(self.brightness) + (1 if action == "brighter" else -1)
+                self.set_brightness(levels[max(0, min(len(levels) - 1, at))])
+            elif action == "lights_off":
+                self.all_off()
+            elif action == "toggle_play":
+                self.set_play({"enabled": self._play is None})
+            else:
+                raise EngineError(f"unknown action {action!r}")
+
     def all_off(self) -> None:
         with self.lock:
             self._apply_mode({"mode": "off"})
@@ -622,8 +911,7 @@ class Engine:
             self._push_now()
 
     def save_preset(self, name: str) -> str:
-        if not _PRESET_NAME.match(name or "") or ".." in name:
-            raise EngineError("preset names may use letters, numbers, spaces, - _ and .")
+        library.check_name(name, "look")
         with self.lock:
             data: Dict[str, Any] = {"name": name, "layers": [{"fill": "off"}]}
             keys, low = self.keys, self.profile.lowest_note
@@ -645,10 +933,7 @@ class Engine:
                         label = section.name_of(slot)
                         assigned[label if not label.startswith("slot_") else str(slot)] = colors.describe(v)
                 data["buttons"] = assigned
-        USER_PRESETS.mkdir(parents=True, exist_ok=True)
-        path = USER_PRESETS / f"{name}.json"
-        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        return str(path)
+        return library.write_preset(name, data)
 
     # ------------------------------------------------------------------ loop
     def _loop(self) -> None:
@@ -665,7 +950,9 @@ class Engine:
                 self._last_attempt = start
                 self.connect()  # keyboard unplugged or switched off: keep trying
             try:
+                self._automation(start)
                 self._tick(start)
+                self._poll_shortcuts()
             except (DeviceError, OSError) as e:
                 self.error = f"Lost the device: {e}"
                 try:
@@ -712,10 +999,14 @@ class Engine:
         buttons = self._compose_buttons(self.keys, now)
         if self.dev is None:
             return
+        # self.keys stays as designed (that's what a saved look records); the LEDs get it dimmed.
+        keys = self._shown(self.keys)
+        if buttons is not None:
+            buttons = self._shown(buttons)
         due = self.hold and now - self._last_write >= HOLD_INTERVAL
-        if self.profile.light_guide and (self.keys != self._sent_keys or due):
-            self.dev.write_keys(self.keys)
-            self._sent_keys = list(self.keys)
+        if self.profile.light_guide and (keys != self._sent_keys or due):
+            self.dev.write_keys(keys)
+            self._sent_keys = keys
         if buttons is not None and (buttons != self._sent_buttons or due):
             self.dev.write_buttons(buttons)
             self._sent_buttons = buttons
@@ -723,41 +1014,11 @@ class Engine:
             self._last_write = now
 
     # ------------------------------------------------------------------ live tile previews
-    PREVIEW_LEDS = 28
+    PREVIEW_LEDS = ScenePreviews.LEDS
 
-    def previews(self) -> Dict[str, List[str]]:
-        """One animation frame for every scene tile (built-in and saved), rendered with the
-        real scene code and snapped to the keyboard's palette, so tiles show what the keys do."""
-        with self._preview_lock:
-            now = time.monotonic()
-            if not hasattr(self, "_pv"):
-                self._pv: Dict[str, Any] = {}
-                self._pv_start = now
-            t = now - self._pv_start
-            wanted = {sid: (sid, None) for sid in scenes.SCENES}
-            for c in list_custom_scenes():
-                wanted["custom:" + c["name"]] = ("custom", c)
-            lg = self.profile.light_guide
-            palette = lg is None or lg.encoding.name == "palette"
-            out = {}
-            for key, (sid, custom) in wanted.items():
-                entry = self._pv.get(key)
-                sig = json.dumps(custom, sort_keys=True) if custom else ""
-                if entry is None or entry["sig"] != sig:
-                    obj = scenes.make(sid, seed=7)
-                    if custom:
-                        try:
-                            obj.configure(scenes.custom_colours(custom["colors"]), custom["motion"])
-                        except ValueError:
-                            continue
-                    entry = self._pv[key] = {"obj": obj, "sig": sig, "last": t}
-                dt = min(0.2, max(0.0, t - entry["last"]))
-                entry["last"] = t
-                entry["obj"].update(t, dt)
-                out[key] = [hex_of(v) for v in scenes.preview(entry["obj"], self.PREVIEW_LEDS, palette)]
-            for gone in set(self._pv) - set(wanted):
-                del self._pv[gone]
-            return out
+    def previews(self, only=None) -> Dict[str, List[str]]:
+        """One animation frame for every scene tile, or just for the ones in `only` (see previews.py)."""
+        return self._previews.frames(self.profile, only)
 
     # ------------------------------------------------------------------ views for the UI
     def _panel_info(self) -> Optional[Dict[str, Any]]:
@@ -823,6 +1084,13 @@ class Engine:
             return frozenset()
         return frozenset(range(b.size)) - b.color_slots
 
+    def design(self) -> Dict[str, List[str]]:
+        """What is showing, as colour names and as designed: not snapped to what the page can
+        draw and not dimmed by the brightness. The painter starts from this."""
+        with self.lock:
+            buttons = self._compose_buttons(self.keys, time.monotonic()) or []
+            return {"keys": [colors.describe(v) for v in self.keys], "buttons": [colors.describe(v) for v in buttons]}
+
     def state(self) -> Dict[str, Any]:
         with self.lock:
             buttons = self._compose_buttons(self.keys, time.monotonic()) or []
@@ -837,12 +1105,21 @@ class Engine:
                 "profile": self.profile.key,
                 "mode": mode,
                 "follow_port": self._follow["name"] if self._follow else None,
-                "play": {"enabled": self._play is not None, "velocity": bool(self.play.get("velocity")),
+                "play": {"enabled": self._play is not None, "style": self.play.get("style", "plain"),
+                         "color": self.play.get("color") or "white", "velocity": bool(self.play.get("velocity")),
                          "port": self._play["name"] if self._play else None, "error": self.play_error},
                 "hold": self.hold,
+                "shortcuts": {"available": self._shortcuts is not None, "enabled": self.shortcuts_on},
+                "brightness": self.brightness,
                 "strip": self.strip_mode,
-                "keys": self._preview(self.keys, key_enc),
-                "buttons": self._preview(buttons, btn_enc, self._white_only_slots()),
+                "auto": {
+                    "sleep_left": None if self._sleep_at is None else max(0, round(self._sleep_at - time.monotonic())),
+                    "lock_off": self.auto["lock_off"], "lock_supported": self.lock_probe is not None,
+                    "locked": self._blank, "quiet": dict(self.auto["quiet"], active=self._quiet),
+                    "shuffle": dict(self.auto["shuffle"]),
+                },
+                "keys": self._preview(self._shown(self.keys), key_enc),
+                "buttons": self._preview(self._shown(buttons), btn_enc, self._white_only_slots()),
             }
 
     def info(self) -> Dict[str, Any]:
@@ -887,12 +1164,15 @@ class Engine:
                 "panel": self._panel_info(),
                 "palette": palette,
                 "scales": list(notes.SCALES),
+                "chords": list(notes.CHORDS),
                 "roots": list(notes.NAMES),
                 "effects": sorted(EFFECTS),
                 "scenes": [{"id": s.id, "name": s.name, "description": s.description, "swatch": list(s.swatch)}
                            for s in scenes.SCENES.values()],
                 "brightness": list(scenes.BRIGHTNESS),
                 "motions": list(scenes.Custom.MOTIONS),
+                "play_styles": list(PLAY_STYLES),
+                "shortcuts": self._shortcuts.describe() if self._shortcuts else [],
                 "custom_scenes": list_custom_scenes(),
                 "custom_palette": [{"spec": h, "hex": hex_of(colors.make(h, 2))} for h in colors.HUES],
                 "strip_modes": list(STRIP_MODES),

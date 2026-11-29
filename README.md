@@ -1,9 +1,22 @@
 # Afterglow: custom light guide colours for Komplete Kontrol keyboards
 
+<p align="center">
+  <a href="https://github.com/eliasehmann/afterglow-komplete-kontrol/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/eliasehmann/afterglow-komplete-kontrol/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="https://github.com/eliasehmann/afterglow-komplete-kontrol/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/eliasehmann/afterglow-komplete-kontrol"></a>
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
+</p>
+
+<p align="center">
+  <a href="https://eliasehmann.github.io/afterglow-komplete-kontrol/"><img alt="Try the live demo in your browser" src="https://img.shields.io/badge/%E2%96%B6%20Try%20the%20live%20demo-in%20your%20browser-ff8a3d?style=for-the-badge"></a>
+  &nbsp;
+  <a href="https://github.com/eliasehmann/afterglow-komplete-kontrol/releases/latest"><img alt="Download Afterglow for Windows" src="https://img.shields.io/badge/%E2%AC%87%20Download-for%20Windows-2b2f38?style=for-the-badge"></a>
+</p>
+
 **Afterglow** is a free app that sets your own colours on the **light guide**
 (the LEDs above the keys) of **Native Instruments Komplete Kontrol S-Series MK2**
 keyboards: the **S88 MK2**, **S61 MK2** and **S49 MK2**. It also controls the
-**button lights** and the **touch strip**.
+**button lights** and the **touch strip**. If you were searching for how to
+change the Komplete Kontrol light guide colors (or colours), this is it.
 
 - **Scenes:** 14 animated ambient lighting scenes, such as fire, ocean, aurora,
   rain and thunderstorm.
@@ -17,9 +30,9 @@ or the website in Chrome or Edge with nothing to install.
 
 ![Afterglow: light guide scenes and colours on a Komplete Kontrol S88 MK2](docs/screenshot.png)
 
-> Afterglow is a free, open hobby project. It is not made by, endorsed by or
-> affiliated with Native Instruments. Komplete Kontrol is a trademark of
-> Native Instruments.
+> Afterglow is a free, open-source hobby project ([MIT licence](LICENSE)). It is
+> not made by, endorsed by or affiliated with Native Instruments. Komplete
+> Kontrol is a trademark of Native Instruments.
 
 ## Get started
 
@@ -28,7 +41,7 @@ You don't need any technical knowledge.
 1. **Download** `Afterglow.exe` from the
    [latest release](https://github.com/eliasehmann/afterglow-komplete-kontrol/releases/latest).
 2. **Plug in** your keyboard and switch it on.
-3. **Double-click** `Afterglow.exe`. The app opens in your web browser.
+3. **Double-click** `Afterglow.exe`. The app opens in its own window.
    - If Windows says *"Windows protected your PC"*, click **More info →
      Run anyway**. This appears because the app isn't signed by a big company,
      not because something is wrong.
@@ -38,6 +51,7 @@ The app keeps running in the **system tray**, the little icons next to the
 clock. Right-click its keyboard icon to:
 
 - **Open** the app again,
+- pick a **scene** or change the **brightness** without opening it,
 - **Turn lights off**,
 - tick **Start with Windows**, so your lights come back every time you turn on
   your PC,
@@ -45,21 +59,35 @@ clock. Right-click its keyboard icon to:
 
 Your last look is remembered, so the next start picks up where you left off.
 
+### Or try it in your browser, with no download
+
+Open **[eliasehmann.github.io/afterglow-komplete-kontrol](https://eliasehmann.github.io/afterglow-komplete-kontrol/)**
+in **Chrome or Edge**, click **Connect keyboard** and choose your Komplete
+Kontrol.
+
+- **Same features as the app**, as long as the tab is open.
+- **When you close the tab,** a still look stays on the keyboard, but scenes
+  stop.
+- **For lights that keep running** and come back after a restart, use the
+  app.
+
 ## What you can do
 
 | | |
 |---|---|
 | **Scenes** | 14 animated moods: Fire, Candlelight, Lava lamp, Ocean, Rain, Aurora, Night sky, Fireflies, Thunderstorm, Synthwave, Code rain, Sunset, Rainbow flow and Breathe. Each tile shows a live preview. Use **Speed** and **Brightness** to fine-tune them. |
-| **Custom** | Pick your own colours and a motion (still, flow, waves, pulse, flicker or twinkle), then save it as your own scene. |
-| **Paint your own** | Colour every key, every touch strip light and every button yourself, on a drawing of your keyboard. Save it as a look. |
-| **Scale guide** | Choose a key and a scale (major, minor, pentatonic, blues…). Its notes light up, with the root notes in red. |
-| **Light up what I play** | The switch at the top. The keys you press light up white, on top of whatever is showing, and stay lit while you hold the sustain pedal. |
+| **New scene** | Pick your own colours and a motion (still, flow, waves, pulse, flicker or twinkle), then save it as your own scene. |
 | **Looks** | Ready-made static layouts and the ones you save. |
+| **Paint** | Colour every key, every touch strip light and every button yourself: just click or drag on the drawing of your keyboard. Tools: a brush (optionally in every octave at once), a range fill for splitting the keyboard into zones, a gradient between two colours, a colour picker, and undo. Save it as a look. |
+| **Scale guide** | Choose a key and a scale (major, minor, pentatonic, blues…) or a chord (major, minor, 7ths…). Its notes light up in every octave, in the colours you pick, with the root notes standing out. Switch on **Check what I play** to practise: right notes light up green, wrong notes red. |
+| **Share** | Every scene and look you make has **Share link** and **Export file** in its … menu. Whoever opens the link sees it at once and can keep it. To add one someone gave you, use **… → Import** at the top. The link contains the whole look; nothing is uploaded anywhere. |
+| **Timers** | Under **…** at the top: a sleep timer that turns the lights off, a new scene every few minutes, quiet hours that dim the lights at night, and (in the Windows app) lights off while the PC is locked. |
+| **Light up what I play** | The switch at the top. The keys you press light up, on top of whatever is showing, and stay lit while you hold the sustain pedal. The arrow next to the switch chooses how: a plain colour, colours by how hard you play, a ripple that runs along the keyboard, or keys that fade out slowly. |
 
 ## Questions
 
 **How do I change the light guide colours on my Komplete Kontrol S88 MK2 (or S61 / S49 MK2)?**
-Open Afterglow and pick a scene, or use *Paint your own* to set every key's
+Open Afterglow and pick a scene, or use *Paint* to set every key's
 colour yourself. The keyboard changes straight away.
 
 **Can I turn the light guide LEDs off completely?**
@@ -94,7 +122,7 @@ Make sure no other program has taken the keyboard's MIDI input for itself.
 Some music programs do that. Then flip the switch off and on.
 
 **Do the lights stay on when I quit the app?**
-Quitting turns them off. Closing only the browser tab doesn't: the app keeps
+Quitting turns them off. Closing only the window doesn't: the app keeps
 running in the tray.
 
 ## Supported keyboards
@@ -105,89 +133,20 @@ running in the tray.
 | Komplete Kontrol S49 MK2, S61 MK2 | should work (same design as the S88), not tested yet |
 | Komplete Kontrol S25 / S49 / S61 / S88 **MK1** | key lights only, not tested yet |
 
-Runs on Windows 10 and 11 (tested on Windows 11). Got one of the untested
-keyboards? Please tell us whether it works.
+The app runs on Windows 10 and 11 (tested on Windows 11).
+
+**Got one of the untested keyboards?** Please
+[tell us whether it works](https://github.com/eliasehmann/afterglow-komplete-kontrol/issues/new?template=keyboard-report.yml). It
+takes two minutes and decides what gets supported next.
 
 ---
 
-## For developers
+## Help, ideas and code
 
-Everything the app does is also available from Python and a command line
-called `kkleds`. Support for each keyboard comes from **profiles**, JSON files
-in `src/kkleds/profiles/`. To add a keyboard, you write a profile, not code: see
-[docs/adding-a-device.md](docs/adding-a-device.md).
-
-### Setup
-
-```powershell
-git clone https://github.com/eliasehmann/afterglow-komplete-kontrol.git
-cd afterglow-komplete-kontrol
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e ".[app,dev]"
-python -m kkleds.app        # the app, from source
-pytest
-```
-
-### Command line
-
-```powershell
-kkleds list                          # what's connected, and which profile it uses
-kkleds ui                            # the app's page without the tray icon (--dry-run = no keyboard)
-kkleds scene fire --speed 0.8        # play a scene (--list for all)
-kkleds preset split-keyboard         # show a look (--list for all)
-kkleds fill blue                     # colours: red, red:0-2, red:pastel, #ff8800, 0x2B
-kkleds set A0-B2=blue C3-C8=green    # keys: all, white, black, C, C4, A0-C4, "C,E,G"
-kkleds scale D dorian
-kkleds buttons play=on display=blue  # --list for every name and group
-kkleds strip rainbow
-kkleds follow --velocity --sustain   # play-along without the app
-kkleds devices                       # every known keyboard profile
-```
-
-`--dry-run` works with every command and draws the result in the terminal
-instead of on the keyboard.
-
-### Building the app
-
-```powershell
-.\scripts\build-windows.ps1          # runs the tests, then builds dist\Afterglow.exe
-```
-
-### The website version
-
-The same app also runs in the browser, with no install, over WebHID and
-Web MIDI. Python runs inside the page via Pyodide.
-
-```powershell
-python webapp\build.py               # builds site\, a static site for any HTTPS host
-```
-
-See [docs/website.md](docs/website.md) for how it works, its limits and
-hosting.
-
-### How it works
-
-- **USB:** the keyboard's lights are driven over USB HID. For the S MK2 there
-  are three messages: an init, the light guide (one palette colour per key),
-  and the buttons plus touch strip. Details:
-  [docs/komplete-kontrol-s-mk2.md](docs/komplete-kontrol-s-mk2.md).
-- **Smooth fades:** the S MK2 only has 3 brightness levels per colour, so
-  scenes use dithering. In a fade, the keys move to the next level one by one
-  instead of all jumping in steps.
-- **Local only:** the app's page is served only to your own computer
-  (127.0.0.1), and its API refuses requests that come from other websites.
-- **Your files:** settings, saved looks and saved scenes live in `~/.kkleds/`.
-
-| Module | What it does |
-|---|---|
-| `profile.py`, `profiles/*.json` | keyboard profiles: USB IDs, reports, button map, panel drawing |
-| `encodings.py` | colour formats on the wire: palette, rgb, mono |
-| `colors.py`, `notes.py` | NI palette, RGB, gradients; note names, scales, key selectors |
-| `layout.py`, `buttons.py` | painting keys, buttons and the touch strip |
-| `scenes.py`, `effects.py` | ambient scenes (with dithering) and simple animations |
-| `engine.py` | keeps the keyboard connected and runs the current mode, play-along and settings |
-| `api.py`, `webui.py`, `web/index.html` | the page, its API, and the local server the app uses |
-| `browser.py`, `webapp/` | the website version: the engine in the browser over WebHID and Web MIDI |
-| `app.py`, `autostart.py`, `icon.py` | the desktop app: tray icon, single instance, start with Windows |
-| `device.py`, `midi.py`, `cli.py` | HID access, MIDI input, the `kkleds` command |
+- **Something doesn't work:** [report a problem](https://github.com/eliasehmann/afterglow-komplete-kontrol/issues/new?template=bug.yml).
+- **An idea:** [suggest a feature](https://github.com/eliasehmann/afterglow-komplete-kontrol/issues/new?template=feature.yml).
+- **Want to build on it?** Everything the app does is also available from
+  Python and a command line called `kkleds`, and a new keyboard is a JSON
+  profile, not code. Start with [docs/development.md](docs/development.md) and
+  [CONTRIBUTING.md](CONTRIBUTING.md).
+- **What changed:** [CHANGELOG.md](CHANGELOG.md).

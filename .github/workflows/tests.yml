@@ -1,0 +1,44 @@
+# Runs the tests and the linter on every push and pull request.
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest Python each runner still offers, and a current one
+        include:
+          - { os: windows-latest, python: "3.9" }
+          - { os: windows-latest, python: "3.12" }
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: ubuntu-latest, python: "3.12" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Linux build requirements (hidapi, python-rtmidi)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libusb-1.0-0-dev libasound2-dev libjack-jackd2-dev
+      - name: Install
+        run: pip install -e ".[app,dev]"
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        run: pytest -q
+      - name: The website still builds
+        run: python webapp/build.py site

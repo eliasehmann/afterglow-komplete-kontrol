@@ -5,7 +5,7 @@ site: any web host with HTTPS works.
 
 ## How it works
 
-- **The page** is the app's own `src/kkleds/web/index.html`.
+- **The page** is the app's own `src/kkleds/web/` (`index.html`, `app.css`, `app.js`).
   `webapp/kkleds-web.js` is added in front of it, and the build marks the page
   as the web version (`window.KKLEDS_WEB`).
 - **Python in the browser:** the glue script loads Pyodide from the jsDelivr
@@ -21,10 +21,17 @@ site: any web host with HTTPS works.
 - **The page's `/api/...` calls** are answered inside the page by the same
   `api.dispatch()` the desktop app's local server uses.
 
+- **Without a keyboard** the engine runs in preview mode: scenes, painting and
+  the scale guide all work on the drawing. Connecting a keyboard switches to
+  the real thing.
+- **Offline:** a service worker (`webapp/sw.js`) keeps the page and Python in
+  the browser. The site's own files are still fetched fresh whenever there is
+  a connection, so an update is never held back.
+
 ## Limits (compared to the app)
 
-- **Browsers:** Chrome, Edge or Opera on a computer. Firefox and Safari don't
-  have WebHID.
+- **Browsers:** a real keyboard needs Chrome, Edge or Opera on a computer.
+  Firefox, Safari and phones don't have WebHID; they get the preview.
 - **Animations need the tab:** scenes run only while the tab is open. A static
   look stays on the keyboard after you close it.
 - **After a reboot:** nothing happens until the page is opened again. Then it
@@ -33,7 +40,7 @@ site: any web host with HTTPS works.
 ## Build
 
 ```powershell
-python webapp\build.py          # writes site\ (about 90 KB; Pyodide comes from the CDN)
+python webapp\build.py          # writes site\ (about 360 KB; Pyodide comes from the CDN)
 ```
 
 Try it locally. `http://localhost` counts as secure, so WebHID works there:
@@ -45,12 +52,13 @@ python -m http.server 8800 --bind 127.0.0.1 --directory site
 
 ## Hosting
 
-Upload the contents of `site\` to any static host with HTTPS:
+The site is live at
+https://eliasehmann.github.io/afterglow-komplete-kontrol/.
+`.github/workflows/pages.yml` rebuilds and publishes it on GitHub Pages every
+time `master` changes, with that address passed as `--url`.
 
-- **GitHub Pages:** free for public repositories; a private repo needs a paid
-  plan for Pages. One option is a separate public repo that contains only the
-  built `site\`. `.nojekyll` is already included.
-- **Netlify or Cloudflare Pages:** drag and drop the `site` folder.
+The built `site\` also works on any other static host with HTTPS, such as
+Netlify or Cloudflare Pages.
 
 The "Windows app" link on the page points to this repo's latest release. Set
 `window.KKLEDS_APP_URL` in `webapp/kkleds-web.js` if the app is published

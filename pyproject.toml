@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "afterglow"
-version = "1.1.0"
+version = "1.2.0"
 description = "Custom light guide colours, LED scenes and play-along lights for Native Instruments Komplete Kontrol S88/S61/S49 MK2 keyboards"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = ["hidapi>=0.14"]
 keywords = [
@@ -18,6 +19,7 @@ classifiers = [
     "Environment :: Win32 (MS Windows)",
     "Environment :: Web Environment",
     "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Sound/Audio :: MIDI",
@@ -33,7 +35,7 @@ Changelog = "https://github.com/eliasehmann/afterglow-komplete-kontrol/blob/mast
 midi = ["mido>=1.3", "python-rtmidi>=1.5"]
 app = ["mido>=1.3", "python-rtmidi>=1.5", "pystray>=0.19", "Pillow>=10"]
 build = ["pyinstaller>=6"]
-dev = ["pytest>=7"]
+dev = ["pytest>=7", "ruff>=0.6"]
 
 [project.scripts]
 kkleds = "kkleds.cli:main"
@@ -46,8 +48,16 @@ afterglow-app = "kkleds.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-kkleds = ["profiles/*.json", "presets/*.json", "web/*.html"]
+kkleds = ["profiles/*.json", "presets/*.json", "web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 125
+target-version = "py39"
+extend-exclude = ["build", "dist", "site"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]

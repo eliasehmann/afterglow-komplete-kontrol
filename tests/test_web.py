@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from kkleds import buttons as btn
-from kkleds import engine as engine_mod
+from kkleds import inputs, library
 from kkleds.browser import Runtime, parse_midi
 
 ROOT = Path(__file__).parent.parent
@@ -19,8 +19,9 @@ ROOT = Path(__file__).parent.parent
 @pytest.fixture(autouse=True)
 def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(btn, "STATE_DIR", tmp_path / "state")
-    monkeypatch.setattr(engine_mod, "USER_PRESETS", tmp_path / "presets")
-    monkeypatch.setattr(engine_mod, "USER_SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(library, "USER_PRESETS", tmp_path / "presets")
+    monkeypatch.setattr(library, "USER_SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(inputs, "USER_DIR", tmp_path / "inputs")
 
 
 class FakeBridge:
@@ -51,11 +52,21 @@ def test_runs_without_a_keyboard_until_connected(tmp_path):
     bridge = FakeBridge()
     rt = Runtime(bridge, settings_file=tmp_path / "settings.json")
     code, st = call(rt, "GET", "/api/state")
-    assert code == 200 and st["connected"] is False and "Connect keyboard" in st["error"]
+    assert code == 200 and st["dry_run"] is True and st["error"] is None  # preview mode: no keyboard needed
+    assert st["mode"]["scene"] == "aurora"  # a first visit shows something playing, not a dark keyboard
+    assert call(rt, "POST", "/api/mode", {"mode": "scene", "scene": "fire"})[0] == 200
+    rt.step()
+    first = call(rt, "GET", "/api/state")[1]["keys"]
+    assert any(k != "#000000" for k in first) and bridge.sent == []  # shown on the drawing, nothing sent
+    obj = rt.engine._scene["obj"]
+    for _ in range(5):
+        rt.step()
+    assert rt.engine._scene["obj"] is obj  # the scene keeps running; it isn't restarted by reconnect attempts
 
     bridge.device = S88
     rt.hid_changed()  # the page connected the keyboard
-    assert call(rt, "GET", "/api/state")[1]["connected"] is True
+    st = call(rt, "GET", "/api/state")[1]
+    assert st["connected"] is True and st["dry_run"] is False
     assert bridge.sent[0] == (0xA0, b"\x00\x00")  # light guide init first
 
     bridge.sent.clear()
@@ -70,6 +81,7 @@ def test_play_along_through_web_midi(tmp_path):
     bridge = FakeBridge()
     bridge.device = S88
     rt = Runtime(bridge, settings_file=tmp_path / "settings.json")
+    call(rt, "POST", "/api/off")  # a first visit starts with a scene playing
     code, body = call(rt, "POST", "/api/play", {"enabled": True})
     assert code == 400 and "Allow MIDI" in body["error"]  # no permission yet
     bridge.midi = "KOMPLETE KONTROL - 1"
@@ -93,6 +105,17 @@ def test_settings_survive_a_reload(tmp_path):
     assert again.engine.play["enabled"] is False  # play-along always needs a click in the browser
 
 
+def test_back_to_preview_when_the_keyboard_is_unplugged(tmp_path):
+    bridge = FakeBridge()
+    bridge.device = S88
+    rt = Runtime(bridge, settings_file=tmp_path / "s.json")
+    assert call(rt, "GET", "/api/state")[1]["dry_run"] is False
+    bridge.device = None
+    rt.hid_changed()
+    st = call(rt, "GET", "/api/state")[1]
+    assert st["dry_run"] is True and st["error"] is None
+
+
 def test_unsupported_keyboard_is_explained(tmp_path):
     bridge = FakeBridge()
     bridge.device = types.SimpleNamespace(vendorId=0x17CC, productId=0x9999, productName="Mystery Board")
@@ -114,7 +137,7 @@ def test_site_build_with_public_address(tmp_path):
                    check=True, capture_output=True)
     html = (out / "index.html").read_text(encoding="utf-8")
     assert '<link rel="canonical" href="https://example.org/afterglow/">' in html
-    assert 'content="https://example.org/afterglow/screenshot.png"' in html
+    assert 'property="og:image" content="https://example.org/afterglow/card.png"' in html
     assert "Sitemap: https://example.org/afterglow/sitemap.xml" in (out / "robots.txt").read_text()
     assert "<loc>https://example.org/afterglow/</loc>" in (out / "sitemap.xml").read_text()
 
@@ -125,10 +148,25 @@ def test_site_build(tmp_path):
     html = (out / "index.html").read_text(encoding="utf-8")
     assert '<script src="kkleds-web.js"></script>' in html and "Afterglow" in html
     assert "<title>Afterglow: Komplete Kontrol light guide" in html and 'name="description"' in html
+    # readable content for people and search engines: one heading, the FAQ, and the same FAQ as data
+    assert html.count("<h1") == 1 and '<section class="about"' in html and "<!-- web:about -->" not in html
+    assert '"@type": "FAQPage"' in html and html.count("<details>") == html.count('"@type": "Question"') >= 6
+    for block in html.split('<script type="application/ld+json">')[1:]:
+        json.loads(block.split("</script>")[0])
+    manifest = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["display"] == "standalone" and all((out / i["src"]).exists() for i in manifest["icons"])
+    from PIL import Image
+
+    assert Image.open(out / "card.png").size == (1200, 630)
     assert '"@type": "SoftwareApplication"' in html and 'property="og:title"' in html
     assert "canonical" not in html  # no address given: no absolute links
-    assert html.index("kkleds-web.js") < html.index('"use strict"')  # glue loads before the page's script
-    for name in ("kkleds-web.js", "kkleds.zip", "icon.png", "screenshot.png", ".nojekyll"):
+    assert html.index("kkleds-web.js") < html.index("app.js?v=")  # glue loads before the page's script
+    worker = (out / "sw.js").read_text(encoding="utf-8")
+    assert "__VERSION__" not in worker and "__SHELL__" not in worker and "afterglow-site-" in worker
+    shell = json.loads(worker.split("const SHELL = ", 1)[1].split(";", 1)[0])
+    assert all((out / name.split("?")[0]).exists() for name in shell if name != "./")
+    assert all(f'"{name}"' in html for name in shell if "?v=" in name)  # the same addresses the page asks for
+    for name in ("app.css", "app.js", "kkleds-web.js", "kkleds.zip", "icon.png", "screenshot.png", "card.png", ".nojekyll"):
         assert (out / name).exists(), name
     names = zipfile.ZipFile(out / "kkleds.zip").namelist()
     assert "kkleds/browser.py" in names and "kkleds/profiles/komplete-kontrol-s-mk2.json" in names

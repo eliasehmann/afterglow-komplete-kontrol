@@ -26,6 +26,23 @@ SCALES = {
     "whole_tone": (0, 2, 4, 6, 8, 10),
     "chromatic": tuple(range(12)),
 }
+# Chords, as semitones above the root.
+CHORDS = {
+    "major": (0, 4, 7),
+    "minor": (0, 3, 7),
+    "diminished": (0, 3, 6),
+    "augmented": (0, 4, 8),
+    "sus2": (0, 2, 7),
+    "sus4": (0, 5, 7),
+    "major_6": (0, 4, 7, 9),
+    "minor_6": (0, 3, 7, 9),
+    "dominant_7": (0, 4, 7, 10),
+    "major_7": (0, 4, 7, 11),
+    "minor_7": (0, 3, 7, 10),
+    "half_diminished_7": (0, 3, 6, 10),
+    "diminished_7": (0, 3, 6, 9),
+    "add9": (0, 2, 4, 7),
+}
 SCALE_ALIASES = {"ionian": "major", "aeolian": "minor", "natural_minor": "minor"}
 
 BLACK_PCS = frozenset({1, 3, 6, 8, 10})
@@ -77,6 +94,13 @@ def scale(name_: str) -> Sequence[int]:
     return SCALES[key]
 
 
+def chord(name_: str) -> Sequence[int]:
+    key = name_.strip().lower().replace("-", "_").replace(" ", "_")
+    if key not in CHORDS:
+        raise ValueError(f"unknown chord {name_!r}; choose from: {', '.join(CHORDS)}")
+    return CHORDS[key]
+
+
 def select(spec: str, lowest: int, highest: int) -> List[int]:
     """Resolve a key selector to a sorted list of MIDI notes on the keyboard.
 
@@ -106,5 +130,5 @@ def select(spec: str, lowest: int, highest: int) -> List[int]:
                 a, b = min(a, b), max(a, b)
             else:
                 a = b = to_midi(part)
-            notes.update(n for n in range(a, b + 1) if lowest <= n <= highest)
+            notes.update(range(max(a, lowest), min(b, highest) + 1))  # clipped first: a..b may be huge
     return sorted(notes)

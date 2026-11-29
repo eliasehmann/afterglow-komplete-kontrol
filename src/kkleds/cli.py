@@ -253,7 +253,7 @@ def cmd_piano(args) -> None:
 
 
 def cmd_preset(args) -> None:
-    from .engine import _preset_path, list_presets
+    from .library import list_presets, preset_path
 
     if args.list or not args.file:
         for p in list_presets():
@@ -261,7 +261,7 @@ def cmd_preset(args) -> None:
         return
     path = Path(args.file)
     if not path.is_file():  # a look's name: built-in or saved from the UI
-        path = _preset_path(args.file)
+        path = preset_path(args.file)
         if path is None:
             raise ValueError(f"no look or file named {args.file!r}; see `kkleds preset --list`")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -451,6 +451,72 @@ def cmd_buttons_probe(args) -> None:
     print(f"Saved {len(mapping)} names into {out} (buttons.leds)")
 
 
+def cmd_input_probe(args) -> None:
+    """Learn which bit of the keyboard's input report belongs to which button."""
+    from . import inputs
+
+    if args.dry_run:
+        raise ValueError("input-probe needs the real keyboard (no --dry-run)")
+    with open_device(args) as dev:
+        prober = inputs.Prober()
+
+        def events(seconds: float):
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                for report in dev.read_reports():
+                    hit = prober.feed(report)
+                    if hit:
+                        yield hit
+                time.sleep(0.005)
+
+        if args.watch:
+            print("Press buttons to see what they send. Ctrl+C to stop.")
+            try:
+                for report_id, byte, bit, on in events(float("inf")):
+                    print(f"report 0x{report_id:02X}  byte {byte}  bit {bit}  {'pressed' if on else 'released'}")
+            except KeyboardInterrupt:
+                print()
+            return
+
+        section = dev.profile.require_buttons()
+        names = [n for n, _slot in sorted(section.leds.items(), key=lambda kv: kv[1]) if not n.startswith("strip_")]
+        if args.only:
+            names = [n for n in names if n in args.only]
+        found = inputs.load_for(dev.profile) or inputs.InputMap()
+        print("First press and release any one button, so I can see what the keyboard sends.")
+        try:
+            if next(events(30), None) is None:
+                next(events(30), None)  # the very first report only sets the starting point
+            taken = {where: name for name, where in found.buttons.items()}
+            for name in names:
+                label = name.replace("_", " ").upper()
+                print(f"Press {label}  ({args.timeout:g} s to skip, Ctrl+C to stop) ... ", end="", flush=True)
+                hit = next((h for h in events(args.timeout) if h[3]), None)
+                if hit is None:
+                    print("skipped")
+                    continue
+                report_id, byte, bit, _on = hit
+                other = taken.get((byte, bit))
+                if other and other != name:
+                    print(f"that's the same signal as {other}: skipped")
+                    continue
+                found.report = report_id
+                found.buttons[name] = (byte, bit)
+                taken[(byte, bit)] = name
+                print(f"byte {byte} bit {bit}")
+                next((h for h in events(3) if not h[3]), None)  # wait for the release
+        except KeyboardInterrupt:
+            print()
+        if found.buttons:
+            print(f"Saved {len(found.buttons)} buttons to {inputs.save_for(dev.profile, found)}")
+            usable = inputs.Shortcuts(found).usable
+            print("Shortcuts are ready: restart Afterglow." if usable else
+                  f"For shortcuts, map at least {inputs.DEFAULT_MODIFIER.upper()} and one of: "
+                  + ", ".join(inputs.DEFAULT_BINDINGS))
+        else:
+            print("Nothing was recognised. Try `kkleds input-probe --watch` to see what the keyboard sends.")
+
+
 def print_button_list(profile) -> None:
     section = profile.require_buttons()
     print(f"{profile.name} - button report 0x{section.report:02X}, {section.size} slots\n")
@@ -581,7 +647,8 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--profile", action="append", metavar="FILE", help="load an extra profile JSON (repeatable)")
     common.add_argument("--path", help="exact HID path to open (see `kkleds list`)")
     common.add_argument("--dry-run", action="store_true", help="draw the LEDs in the terminal instead of on the keyboard")
-    common.add_argument("--hold", action="store_true", help="keep re-sending until Ctrl+C (if other software overwrites the lights)")
+    common.add_argument("--hold", action="store_true",
+                        help="keep re-sending until Ctrl+C (if other software overwrites the lights)")
 
     p = argparse.ArgumentParser(
         prog="kkleds",
@@ -703,6 +770,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--delay", type=float, help="step automatically every N seconds instead of asking")
     sp.add_argument("--save", default="buttons-probe.json",
                     help="JSON to save names into; pass your profile file to update its buttons.leds")
+
+    sp = add("input-probe", cmd_input_probe,
+             "press each button once to teach Afterglow the keyboard's buttons (for shortcuts on the keyboard)")
+    sp.add_argument("--watch", action="store_true", help="just print what each press sends")
+    sp.add_argument("--only", nargs="+", metavar="NAME", help="only ask for these buttons")
+    sp.add_argument("--timeout", type=float, default=8.0, help="seconds to wait for each button (default 8)")
 
     sp = add("raw", cmd_raw, "send a raw HID report, hex bytes: kkleds raw 81 04 08 0c")
     sp.add_argument("bytes", nargs="+")

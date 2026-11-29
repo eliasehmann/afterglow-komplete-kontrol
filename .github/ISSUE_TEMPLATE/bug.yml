@@ -1,0 +1,49 @@
+name: Something doesn't work
+description: Report a problem with the app or the website.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      placeholder: |
+        1. Open the app
+        2. Pick the Fire scene
+        3. ...
+  - type: input
+    id: keyboard
+    attributes:
+      label: Keyboard
+      placeholder: Komplete Kontrol S88 MK2
+    validations:
+      required: true
+  - type: dropdown
+    id: version
+    attributes:
+      label: What you used
+      options:
+        - The Windows app
+        - The website (Chrome or Edge)
+        - The kkleds command line
+    validations:
+      required: true
+  - type: input
+    id: appversion
+    attributes:
+      label: Afterglow version
+      description: Shown at the bottom of the page.
+      placeholder: "1.2.0"
+  - type: checkboxes
+    id: other
+    attributes:
+      label: Running at the same time
+      options:
+        - label: The Komplete Kontrol or Maschine app
+        - label: A DAW (Ableton Live, Logic, Cubase, FL Studio...)

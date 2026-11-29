@@ -1,0 +1,55 @@
+name: Does it work on my keyboard?
+description: Tell us how Afterglow behaves on your Komplete Kontrol. Two minutes, no technical knowledge needed.
+title: "Keyboard report: "
+labels: ["keyboard report"]
+body:
+  - type: dropdown
+    id: keyboard
+    attributes:
+      label: Your keyboard
+      options:
+        - Komplete Kontrol S49 MK2
+        - Komplete Kontrol S61 MK2
+        - Komplete Kontrol S88 MK2
+        - Komplete Kontrol S25 MK1
+        - Komplete Kontrol S49 MK1
+        - Komplete Kontrol S61 MK1
+        - Komplete Kontrol S88 MK1
+        - Komplete Kontrol S-Series MK3
+        - Komplete Kontrol A-Series or M32
+        - Another Native Instruments device
+    validations:
+      required: true
+  - type: dropdown
+    id: version
+    attributes:
+      label: What you used
+      options:
+        - The Windows app
+        - The website in Chrome or Edge on Windows
+        - The website on macOS
+        - The website on Linux
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: The keyboard is found and connects
+        - label: The key lights show the right colours
+        - label: The lights reach all the way from the lowest to the highest key
+        - label: The button lights work
+        - label: The touch strip lights work
+        - label: Light up what I play lights the key I press (not a neighbour)
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd?
+      description: Wrong colours, lights in the wrong place, error messages. A photo helps a lot.
+  - type: textarea
+    id: list
+    attributes:
+      label: For the technically minded (optional)
+      description: The output of `kkleds list`, if you have the command line installed.
+      render: text

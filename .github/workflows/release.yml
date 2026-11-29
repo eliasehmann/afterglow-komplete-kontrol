@@ -1,0 +1,49 @@
+# Builds Afterglow.exe when a version tag (v1.2.0) is pushed and attaches it, with its
+# SHA-256 checksum, to a DRAFT release. Review the draft on GitHub, then publish it.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check the tag matches the version in the code
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path src/kkleds/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match version $version" }
+      - name: Build (runs the tests first)
+        shell: pwsh
+        run: .\scripts\build-windows.ps1
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash dist\Afterglow.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Afterglow.exe" | Out-File -Encoding ascii dist\Afterglow.exe.sha256
+          Get-Content dist\Afterglow.exe.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Afterglow-windows
+          path: |
+            dist/Afterglow.exe
+            dist/Afterglow.exe.sha256
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: >
+          gh release create "${{ github.ref_name }}" dist/Afterglow.exe dist/Afterglow.exe.sha256
+          --draft --title "Afterglow $("${{ github.ref_name }}".TrimStart('v'))" --generate-notes

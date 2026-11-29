@@ -192,6 +192,7 @@ class Profile:
     source: str = ""
     notes: str = ""
     panel: Optional[dict] = None  # optional drawing of the control panel for the UI
+    inputs: Optional[dict] = None  # optional map of the buttons' input report (see inputs.py)
     path: Optional[Path] = None
 
     @property
@@ -263,6 +264,7 @@ def _build(key: str, family: str, data: dict, path: Optional[Path]) -> Profile:
         source=data.get("source", ""),
         notes=data.get("notes", ""),
         panel=data.get("panel") or None,
+        inputs=data.get("inputs") or None,
         path=path,
     )
 

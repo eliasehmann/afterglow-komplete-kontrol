@@ -19,10 +19,18 @@ from pathlib import Path
 from .api import dispatch
 from .engine import Engine
 
-INDEX = Path(__file__).parent / "web" / "index.html"
+WEB = Path(__file__).parent / "web"
+INDEX = WEB / "index.html"
+# The page's files. Nothing else in the folder is served.
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 MAX_BODY = 1_000_000
-CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:"
+CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:"
 
 
 def make_handler(engine: Engine):
@@ -53,9 +61,10 @@ def make_handler(engine: Engine):
             if not self._host_ok():
                 return self._json(403, {"error": "forbidden"})
             path = self.path.split("?", 1)[0]
-            if path in ("/", "/index.html"):
-                return self._send(200, INDEX.read_bytes(), "text/html; charset=utf-8")
-            return self._json(*dispatch(engine, "GET", path))
+            if path in STATIC:
+                name, ctype = STATIC[path]
+                return self._send(200, (WEB / name).read_bytes(), ctype)
+            return self._json(*dispatch(engine, "GET", self.path))
 
         def do_POST(self):
             if not self._host_ok() or self.headers.get("X-KKLeds") != "1":

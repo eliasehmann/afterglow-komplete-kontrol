@@ -8,7 +8,8 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 from kkleds import buttons as btn
-from kkleds import colors, engine as engine_mod, profile
+from kkleds import colors, inputs, library, profile
+from kkleds import engine as engine_mod
 from kkleds.engine import Engine, EngineError
 from kkleds.webui import make_handler
 
@@ -18,8 +19,9 @@ REG = profile.load_registry()
 @pytest.fixture(autouse=True)
 def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(btn, "STATE_DIR", tmp_path / "state")
-    monkeypatch.setattr(engine_mod, "USER_PRESETS", tmp_path / "presets")
-    monkeypatch.setattr(engine_mod, "USER_SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(library, "USER_PRESETS", tmp_path / "presets")
+    monkeypatch.setattr(library, "USER_SCENES", tmp_path / "scenes")
+    monkeypatch.setattr(inputs, "USER_DIR", tmp_path / "inputs")
 
 
 @pytest.fixture
@@ -167,7 +169,8 @@ def test_panel_drawing(eng):
 
 def test_white_only_buttons_preview_as_white(eng):
     """Single-colour buttons only light white: the UI must show them that way."""
-    eng.set_buttons({"assign": {"play": "red:2", "rec": "blue:0", "stop": "red:pastel", "mute": "red:2", "strip_1": "red:1"}})
+    eng.set_buttons({"assign": {"play": "red:2", "rec": "blue:0", "stop": "red:pastel", "mute": "red:2",
+                                "strip_1": "red:1"}})
     b = eng.state()["buttons"]
     assert b[29] == "#ffffff"  # play: bright red -> bright white
     assert b[30] == "#555555"  # rec: dim blue -> dim white
@@ -235,6 +238,44 @@ def test_every_scene_renders(scene_id, model):
     assert lit_frames > 45, f"{scene_id} is mostly dark on {model}"
 
 
+def test_brightness_dims_everything_not_just_scenes(eng):
+    eng.set_mode({"mode": "custom", "keys": ["red", "red:0", "red:pastel", "#ff8000"]})
+    eng.set_buttons({"assign": {"mute": "blue", "play": "on"}})
+    eng.set_brightness("low")
+    st = eng.state()
+    assert st["brightness"] == "low"
+    assert st["keys"][:3] == ["#550000"] * 3     # bright, dim and pastel red all end up dim red
+    assert st["buttons"][0] == "#000055" and st["buttons"][29] == "#555555"  # buttons too, white-only ones as well
+    eng.set_brightness("medium")
+    assert eng.state()["keys"][:2] == ["#aa0000", "#550000"]  # capped, not shifted: dim stays dim
+    # the look itself is untouched: saving it while dimmed keeps the designed colours
+    eng.save_preset("dimmed")
+    saved = json.loads((library.USER_PRESETS / "dimmed.json").read_text())
+    assert {"keys": "A0", "color": "red:2"} in saved["layers"]
+    eng.set_brightness("high")
+    assert eng.state()["keys"][0] == "#ff0000"
+    with pytest.raises(EngineError):
+        eng.set_brightness("blinding")
+
+
+def test_brightness_is_shared_with_scenes_and_remembered(tmp_path):
+    settings = tmp_path / "settings.json"
+    e = Engine(REG, REG.get("s88-mk2"), dry_run=True, settings_file=settings)
+    e.set_mode({"mode": "scene", "scene": "fire"})
+    e.set_brightness("low")
+    assert e.state()["mode"]["brightness"] == "low" and e._scene["brightness"] == scenes.brightness_factor("low")
+    for _ in range(3):
+        tick(e)
+    assert all(colors.split(colors.to_palette(k))[1] == 0 for k in e.keys if k)  # the scene itself renders dim
+    e.set_mode({"mode": "scene", "scene": "ocean", "brightness": "medium"})  # naming a level in a scene sets it
+    assert e.brightness == "medium"
+    e.set_mode({"mode": "solid", "color": "blue"})
+    e.close()
+    again = Engine(REG, REG.get("s88-mk2"), dry_run=True, settings_file=settings)
+    assert again.brightness == "medium" and again.state()["keys"][0] == "#0000aa"
+    again.close()
+
+
 def test_scene_brightness_caps_palette_level():
     sc = scenes.make("rainbow", seed=1)
     sc.update(0, 0)
@@ -257,7 +298,9 @@ def test_scene_mode_in_engine(eng):
     assert eng._scene["obj"] is obj  # retune without restarting
     eng.set_buttons({"assign": {"play": "on"}})
     eng.set_mode({"mode": "off"})
-    assert eng.state()["buttons"][29] == "#ffffff"  # saved buttons come back after the scene
+    assert eng.state()["buttons"][29] == "#555555"  # saved buttons come back after the scene, at the brightness set
+    eng.set_brightness("high")
+    assert eng.state()["buttons"][29] == "#ffffff"
     with pytest.raises(ValueError):
         eng.set_mode({"mode": "scene", "scene": "volcano"})
     with pytest.raises(ValueError):
@@ -281,7 +324,7 @@ def test_dithering_smooths_fades():
         keys, _ = scenes.render(sc, prof)
         levels = [colors.split(k)[1] if k else -1 for k in keys]
         assert len(set(levels)) <= 2  # neighbouring steps only
-        shares.append(sum(l + 1 for l in levels) / len(levels))  # average step, 0 = off .. 3 = bright
+        shares.append(sum(level + 1 for level in levels) / len(levels))  # average step, 0 = off .. 3 = bright
     assert shares == sorted(shares)  # strictly follows the fade
     assert abs(shares[2] - 1.5) < 0.1  # v = 0.5 is half way between dim and medium
 
@@ -289,7 +332,8 @@ def test_dithering_smooths_fades():
 def test_fire_and_lava_stay_warm():
     """No pastel/white tints in Fire, no pink/purple in Lava."""
     prof = REG.get("s88-mk2")
-    for scene_id, banned in (("fire", {"white", "magenta", "fuchsia", "purple"}), ("lava", {"white", "magenta", "fuchsia", "purple", "violet"})):
+    for scene_id, banned in (("fire", {"white", "magenta", "fuchsia", "purple"}),
+                             ("lava", {"white", "magenta", "fuchsia", "purple", "violet"})):
         sc = scenes.make(scene_id, seed=3)
         for step in range(300):
             sc.update(step / 30, 1 / 30)
@@ -330,6 +374,120 @@ def test_save_and_delete_custom_scene(eng):
         eng.delete_scene("Embers")
 
 
+def test_design_is_what_was_painted_not_what_is_shown(eng):
+    """The painter works on the design: exact colour names, not dimmed by the brightness."""
+    eng.set_mode({"mode": "custom", "keys": ["red", "red:0", "#ff8800", "off", "blue:pastel"]})
+    eng.set_buttons({"assign": {"mute": "green", "play": "on"}})
+    eng.set_brightness("low")
+    d = eng.design()
+    assert d["keys"][:5] == ["red:2", "red:0", "#ff8800", "off", "blue:pastel"] and len(d["keys"]) == 88
+    assert d["buttons"][0] == "green:2" and len(d["buttons"]) == 69
+    assert eng.state()["keys"][0] == "#550000"  # while the drawing shows it dimmed
+    # sending the design back changes nothing: painting on top of a look keeps its colours
+    eng.set_mode({"mode": "custom", "keys": d["keys"]})
+    assert eng.design()["keys"] == d["keys"]
+
+
+def test_deleting_a_look_can_be_undone(eng):
+    eng.set_mode({"mode": "custom", "keys": ["red", "off", "blue:0"]})
+    eng.set_buttons({"assign": {"mute": "green"}})
+    eng.save_preset("Mine")
+    data = eng.delete_preset("Mine")
+    assert {"keys": "A0", "color": "red:2"} in data["layers"] and data["buttons"]["mute"] == "green:2"
+    assert not any(p["name"] == "Mine" for p in engine_mod.list_presets())
+    eng.import_preset("Mine", data)  # what Undo does
+    eng.set_mode({"mode": "preset", "name": "Mine"})
+    assert eng.state()["keys"][:3] == ["#ff0000", "#000000", "#000055"]
+
+
+def test_import_refuses_what_it_cannot_read(eng):
+    good = {"layers": [{"fill": "off"}, {"keys": "C4", "color": "red"}]}
+    for name, data in (("../evil", good), ("x", "not a look"), ("x", {"layers": "nope"}), ("x", {"layers": [1, 2]}),
+                       ("x", {"layers": [{"keys": "C4", "color": "chartreuse"}]}),
+                       ("x", {"layers": [{"keys": "H9", "color": "red"}]}),
+                       ("x", {"layers": [], "buttons": {"no_such_button": "red"}}),
+                       ("x", {"layers": [{"fill": "red"}] * 5000})):
+        with pytest.raises(EngineError):
+            eng.import_preset(name, data)
+    assert engine_mod.list_presets() == [p for p in engine_mod.list_presets() if p["source"] == "built-in"]
+    eng.import_preset("x", dict(good, junk="dropped", name="Nice"))
+    saved = json.loads((library.USER_PRESETS / "x.json").read_text())
+    assert saved == {"name": "Nice", "layers": good["layers"]}
+
+
+# ---- sharing -----------------------------------------------------------------
+def test_share_a_scene_as_a_link_and_get_it_back(eng):
+    from kkleds import share
+
+    eng.save_scene("Embers", ["red", "#ff8800"], "flicker")
+    item = eng.export_item("scene", "Embers")
+    token = share.encode(item)
+    assert set(token) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")  # safe in an address
+    for form in (token, "#share=" + token, f"https://example.org/afterglow/#share={token}", json.dumps(item), item):
+        assert share.decode(form) == item
+    assert eng.open_item(token) == {"kind": "scene", "name": "Embers"}  # shown, not saved
+    assert eng.state()["mode"]["motion"] == "flicker" and len(eng.info()["custom_scenes"]) == 1
+    assert eng.import_item(token) == {"kind": "scene", "name": "Embers 2"}  # the name is taken: numbered
+    assert sorted(c["name"] for c in eng.info()["custom_scenes"]) == ["Embers", "Embers 2"]
+
+
+def test_share_a_look_between_keyboards(eng):
+    eng.set_mode({"mode": "custom", "keys": ["red"] * 3 + ["off"] * 80 + ["blue"] * 5})
+    eng.set_buttons({"assign": {"mute": "green"}})
+    eng.save_preset("Ends")
+    item = eng.export_item("look", "Ends")
+    assert item["data"]["layers"][1] == {"keys": "A0-B0", "color": "red:2"} and item["data"]["buttons"]["mute"] == "green:2"
+
+    small = Engine(REG, REG.get("s49-mk2"), dry_run=True)  # 49 keys, C2..C6: an S88 look still loads
+    assert small.open_item(item)["name"] == "Ends"
+    assert small.state()["mode"]["mode"] == "layers" and small.state()["buttons"][0] == "#00ff00"
+    assert set(small.state()["keys"]) == {"#000000"}  # its coloured keys are beyond this keyboard
+    assert small.import_item(item) == {"kind": "look", "name": "Ends 2"}
+    small.close()
+
+
+def test_shared_things_are_checked_before_use(eng):
+    from kkleds import share
+
+    good = {"kind": "look", "name": "x", "data": {"layers": [{"keys": "C4", "color": "red"}]}}
+    bad = [
+        "", "not a link", "#share=!!!!", "#share=" + share.encode({"kind": "virus"}), "{broken json",
+        {"kind": "scene", "name": "x", "colors": ["chartreuse"], "motion": "flow"},
+        {"kind": "scene", "name": "x", "colors": ["red"], "motion": "spin"},
+        {"kind": "scene", "name": "x", "colors": ["red"] * 9, "motion": "flow"},
+        {"kind": "scene", "name": "x", "colors": [1, 2], "motion": "flow"},
+        {"kind": "look", "name": "x", "data": {"layers": [{"keys": "C4", "color": "nope"}]}},
+        {"kind": "look", "name": "x", "data": {"layers": "nope"}},
+        {"kind": "look", "name": "x", "data": {"layers": [], "buttons": {"no_such_button": "red"}}},
+        "x" * 300_000,
+    ]
+    before = eng.state()["mode"]
+    for item in bad:
+        for use in (eng.open_item, eng.import_item):
+            with pytest.raises(EngineError):
+                use(item)
+    assert eng.state()["mode"] == before and engine_mod.list_custom_scenes() == []
+    # a hostile name can't leave the folder, and a huge key range doesn't hang
+    evil = dict(good, name="../../evil<script>")
+    evil["data"] = {"layers": [{"keys": "10-999999999999", "color": "red"}]}
+    assert eng.import_item(evil)["name"] == "evil script"
+    assert (library.USER_PRESETS / "evil script.json").is_file()
+    assert share.clean_name("  ..  ", "Shared look") == "Shared look"
+
+
+def test_share_api(server):
+    call(server + "/api/scenes/save", {"name": "Mine", "colors": ["cyan"], "motion": "pulse"}, API)
+    code, body = call(server + "/api/share/export", {"kind": "scene", "name": "Mine"}, API)
+    out = json.loads(body)
+    assert code == 200 and out["item"]["colors"] == ["cyan"] and out["token"]
+    code, body = call(server + "/api/share/open", {"item": out["token"]}, API)
+    assert code == 200 and json.loads(body)["state"]["mode"]["scene"] == "custom"
+    code, body = call(server + "/api/share/import", {"item": "https://x/#share=" + out["token"]}, API)
+    assert code == 200 and json.loads(body)["item"] == {"kind": "scene", "name": "Mine 2"}
+    code, body = call(server + "/api/share/import", {"item": "rubbish"}, API)
+    assert code == 400 and "Afterglow link" in json.loads(body)["error"]
+
+
 def test_info_lists_scenes_and_preset_swatches(eng):
     info = eng.info()
     assert {s["id"] for s in info["scenes"]} == set(scenes.SCENES)
@@ -365,8 +523,13 @@ API = {"X-KKLeds": "1", "Content-Type": "application/json"}
 def test_web_pages_and_api(server):
     code, body = call(server + "/")
     assert code == 200 and b"<title>Afterglow</title>" in body
+    assert b"<script>" not in body and b"<style>" not in body  # the page's code lives in its own files
+    assert call(server + "/app.js")[0] == 200 and call(server + "/app.css")[0] == 200
+    assert call(server + "/webui.py")[0] == 404 and call(server + "/../webui.py")[0] == 404
     code, body = call(server + "/api/info")
     assert code == 200 and json.loads(body)["profile"]["key"] == "s88-mk2"
+    code, body = call(server + "/api/design")
+    assert code == 200 and len(json.loads(body)["keys"]) == 88
     code, body = call(server + "/api/mode", {"mode": "solid", "color": "red"}, API)
     assert code == 200 and json.loads(body)["state"]["keys"][0] == "#ff0000"
     code, body = call(server + "/api/buttons", {"assign": {"display": "blue"}}, API)
@@ -382,9 +545,10 @@ def test_web_pages_and_api(server):
 def test_page_script_uses_single_argument_selector_helpers():
     """`$`/`$$` in the page only search the whole document; a second argument is silently ignored."""
     import re
-    from kkleds.webui import INDEX
 
-    script = INDEX.read_text(encoding="utf-8")
+    from kkleds.webui import WEB
+
+    script = (WEB / "app.js").read_text(encoding="utf-8")
     assert not re.findall(r"\$\$?\(\s*[\"'`][^\"'`]*[\"'`]\s*,", script)
 
 

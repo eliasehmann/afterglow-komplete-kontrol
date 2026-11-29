@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.2.0
+
+**New**
+- **Tabs:** Scenes, Looks, Paint and Scale guide, instead of everything on one
+  long page. Click the drawing of the keyboard to start painting.
+- **Brightness for everything:** the brightness control now dims whatever is
+  showing, not only scenes.
+- **Light up what I play, with style:** velocity colours, a ripple along the
+  keyboard, or keys that fade out slowly; and a colour of your choice.
+- **Share:** every scene and look of yours has a link and a file to give to
+  someone else. "… > Import" adds one you were given.
+- **Practice:** the Scale guide shows chords too, in colours you choose, and
+  can check what you play: right notes green, wrong notes red.
+- **Paint tools:** range fill, gradient, colour picker, "every octave", undo
+  and redo.
+- **Timers:** sleep timer, a new scene every few minutes, quiet hours, and
+  (Windows app) lights off while the PC is locked.
+- **Website:** works without a keyboard as a preview, on any browser and on
+  phones; starts faster and works offline after the first visit.
+- **Windows app:** opens in its own window; the tray menu has scenes and
+  brightness.
+- **Shortcuts on the keyboard itself** (SHIFT + PRESET arrows and more), once
+  its buttons have been learned with `kkleds input-probe`. Not yet tried on a
+  real keyboard.
+
+**Better**
+- Works with the keyboard, with a screen reader and by touch: visible focus,
+  bigger targets, menus instead of hover-only buttons.
+- Deleting offers Undo instead of asking first.
+- The keyboard drawing fits narrow windows instead of scrolling sideways.
+
+**Fixed**
+- Starting the app a second time could start a second copy fighting over the
+  keyboard, when another program was using port 8765.
+- A look with an absurd key range (10-999999999999) could freeze the app.
+- An invalid play-along colour was stored before it was refused.
+
+**For developers**
+- MIT licence; CONTRIBUTING, issue forms; tests and lint on every push; the
+  exe is built by a workflow on a version tag.
+- The page is split into `index.html`, `app.css` and `app.js`; saved looks,
+  previews, sharing and button input have their own modules.
+
 ## 1.1.0
 
 - **New name: Afterglow** (was Kontrol LEDs). The app is now `Afterglow.exe`.
