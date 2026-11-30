@@ -40,6 +40,23 @@ class FakeBridge:
     def midiName(self):
         return self.midi
 
+    # the sound the page listens to for the Music tab (a shared tab or screen, or the microphone)
+    sound = None    # {id, name, rate} while the page is listening
+    samples = None  # what was heard since the last read
+    stopped = None  # ids the engine let go of
+
+    def audioSource(self):
+        return self.sound
+
+    def audioRead(self):
+        out, self.samples = self.samples, None
+        return out
+
+    def audioStop(self, sound_id):
+        self.stopped = (self.stopped or []) + [sound_id]
+        if self.sound is not None and self.sound.id == sound_id:
+            self.sound = None
+
 
 S88 = types.SimpleNamespace(vendorId=0x17CC, productId=0x1630, productName="KOMPLETE KONTROL S88 MK2")
 
@@ -93,6 +110,73 @@ def test_play_along_through_web_midi(tmp_path):
     rt.midi_message([0x80, 60, 0])
     rt.step()
     assert call(rt, "GET", "/api/state")[1]["keys"][60 - 21] == "#000000"
+
+
+def hear(rt, bridge, pitch=None, seconds=0.6, rate=48000, start=100.0):
+    """Let the engine hear a tone (or silence) the way the page delivers it: a frame's worth at a time."""
+    import math
+    hop, w = rate // 30, 2 * math.pi * 440.0 * 2 ** (((pitch or 69) - 69) / 12) / rate
+    for frame in range(int(seconds * 30)):
+        bridge.samples = [0.3 * math.sin(w * (frame * hop + i)) if pitch else 0.0 for i in range(hop)]
+        with rt.engine.lock:
+            rt.engine._tick(start + frame / 30 + 1e-6 * frame)
+    return start + seconds
+
+
+def test_the_music_tab_listens_through_the_browser(tmp_path):
+    bridge = FakeBridge()
+    rt = Runtime(bridge, settings_file=tmp_path / "settings.json")
+    music = call(rt, "GET", "/api/info")[1]["music"]
+    assert music["available"] is True and music["outputs"] == []  # the page names what the browser can listen to
+    code, body = call(rt, "POST", "/api/mode", {"mode": "music"})
+    assert code == 400 and "Share a tab" in body["error"]  # nothing shared yet
+    assert call(rt, "GET", "/api/state")[1]["mode"]["mode"] == "scene"  # and nothing changed
+
+    bridge.sound = types.SimpleNamespace(id=1, name="what you shared", rate=48000)
+    assert call(rt, "POST", "/api/mode", {"mode": "music", "style": "notes", "colors": ["blue"]})[0] == 200
+    later = hear(rt, bridge, pitch=69)
+    st = call(rt, "GET", "/api/state")[1]
+    assert st["music"]["output"] == "what you shared" and st["music"]["level"] > 0
+    assert st["keys"][69 - 21] != "#000000" and st["keys"][60 - 21] == "#000000"  # the A that sounds, and only it
+    hear(rt, bridge, seconds=1.0, start=later)  # a browser delivers silence as zeros
+    st = call(rt, "GET", "/api/state")[1]
+    assert st["music"]["level"] == 0 and all(k == "#000000" for k in st["keys"])
+
+    # another style keeps listening; the keyboard being connected does too
+    assert call(rt, "POST", "/api/mode", {"mode": "music", "style": "eq"})[0] == 200
+    bridge.device = S88
+    rt.hid_changed()
+    assert bridge.stopped is None and rt.sound.alive
+
+    # the microphone instead: the page has switched before it tells the engine, and the new sound isn't let go of
+    bridge.sound = types.SimpleNamespace(id=2, name="the microphone", rate=44100)
+    assert call(rt, "POST", "/api/mode", {"mode": "music", "style": "eq", "device": "Microphone"})[0] == 200
+    assert bridge.sound is not None and rt.sound.id == 2 and rt.sound.rate == 44100
+    assert call(rt, "GET", "/api/state")[1]["music"]["output"] == "the microphone"
+
+    # something else is chosen: the browser stops listening (and its "sharing" sign goes away)
+    assert call(rt, "POST", "/api/mode", {"mode": "scene", "scene": "fire"})[0] == 200
+    assert bridge.stopped == [2] and bridge.sound is None and rt.sound is None
+
+
+def test_when_the_sharing_stops_the_look_from_before_comes_back(tmp_path):
+    bridge = FakeBridge()
+    rt = Runtime(bridge, settings_file=tmp_path / "settings.json")
+    call(rt, "POST", "/api/mode", {"mode": "solid", "color": "red"})
+    bridge.sound = types.SimpleNamespace(id=1, name="what you shared", rate=48000)
+    assert call(rt, "POST", "/api/mode", {"mode": "music", "style": "pulse"})[0] == 200
+    bridge.sound = None  # "Stop sharing" was clicked in the browser
+    rt.audio_ended()
+    st = call(rt, "GET", "/api/state")[1]
+    assert st["mode"] == {"mode": "solid", "color": "red"} and st["music"] is None
+
+    # A visit that ended following the music: the next one can't listen without a click, so it
+    # starts with the look from before instead of a dark keyboard.
+    bridge.sound = types.SimpleNamespace(id=2, name="what you shared", rate=48000)
+    assert call(rt, "POST", "/api/mode", {"mode": "music"})[0] == 200
+    rt.engine.close()
+    again = Runtime(FakeBridge(), settings_file=tmp_path / "settings.json")
+    assert call(again, "GET", "/api/state")[1]["mode"] == {"mode": "solid", "color": "red"}
 
 
 def test_practise_a_song_through_web_midi(tmp_path):

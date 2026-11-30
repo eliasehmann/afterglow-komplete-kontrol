@@ -20,6 +20,17 @@ site: any web host with HTTPS works.
   are stored in the browser (IndexedDB), so your last look comes back when you
   open the page again. A MIDI file is read by the page itself and never
   uploaded anywhere.
+- **Music** (the lights follow what is playing): a website can't simply hear
+  the computer, so the browser shares sound with it. The first click on a
+  style opens the browser's sharing pop-up (`getDisplayMedia`): a tab with
+  its sound, or the whole screen with the system's sound. The picture that
+  comes with it is thrown away at once. The other source is the microphone
+  (`getUserMedia`). An audio worklet mixes the sound to mono and the engine
+  pulls it in through the bridge (`audioSource`, `audioRead`, `audioStop`);
+  `music.py` does the listening, as in the app. Nothing is recorded, played
+  back or sent anywhere. While it listens, the arriving sound also drives the
+  engine's frames, so the lights keep up when the page's tab is in the
+  background (where browsers slow timers down to one a second).
 - **The page's `/api/...` calls** are answered inside the page by the same
   `api.dispatch()` the desktop app's local server uses.
 
@@ -39,9 +50,11 @@ site: any web host with HTTPS works.
   look stays on the keyboard after you close it.
 - **After a reboot:** nothing happens until the page is opened again. Then it
   reconnects and restores the last look by itself.
-- **No Music tab that works:** following the music that plays on the computer
-  needs the app, because a website can't hear the computer's sound. The tab
-  is shown, says so, and offers the download.
+- **Music asks every time:** the browser has to be told what to share on
+  every visit, so after a reload the look from before the music comes back.
+  What can be shared depends on the browser and the system: Chrome and Edge
+  share a tab's sound everywhere and the whole system's sound on Windows;
+  Firefox and Safari share no sound, there the microphone is the way.
 
 ## Build
 

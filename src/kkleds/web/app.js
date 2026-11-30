@@ -1026,7 +1026,11 @@ function renderSong(st) {
 }
 // ------------------------------------------------------------------ music: the lights follow what the computer plays
 // The engine listens and lights the keys (music.py). Here: the styles as tiles, and what can be chosen for them.
-const musicOpt = { style: "notes", colors: null, sensitivity: 0.5, device: null };
+// On the website the browser does the listening (webapp/kkleds-web.js): the sound of a tab or screen that is
+// shared with the page (device null), or the microphone (device "Microphone").
+const SOUND = WEB ? window.KKLEDS_SOUND || {} : null;
+const MIC = "Microphone";
+const musicOpt = { style: "notes", colors: null, sensitivity: 0.5, device: SOUND && !SOUND.share ? MIC : null };
 let musicSeen = "", sensTimer = null;
 const SENS_HINT = { notes: "How easily a key lights up", pulse: "How easily a beat counts", eq: "How much the quieter parts light up" };
 function musicSwatch(style) {  // a still picture of the style for its tile
@@ -1039,10 +1043,11 @@ function musicSwatch(style) {  // a still picture of the style for its tile
 function buildMusic() {
   const m = info.music, grid = $("#musics"); grid.innerHTML = "";
   $("#mIntro").hidden = !m.available; $("#mNeedsApp").hidden = m.available;
-  $("#mWhy").textContent = WEB ? "Music is available in the Windows app: there the lights follow whatever is playing on your computer. " +
-                                 "A website can't hear the computer's sound."
-                               : "Following the music isn't available on this computer: it needs Windows.";
-  $("#mGetApp").hidden = !WEB;
+  $("#mWhy").textContent = "Following the music isn't available on this computer: it needs Windows.";
+  if (WEB) $("#mIntro").textContent = SOUND.share
+    ? "Pick how the keys should follow the music. Your browser then asks what to share: choose the tab that plays the music, " +
+      "or the whole screen, and leave its sound switched on. Afterglow only listens; nothing is recorded or sent anywhere."
+    : "Pick how the keys should follow the music. This browser listens through the microphone; nothing is recorded or sent anywhere.";
   m.styles.forEach(s => {
     const t = tile(s.name, s.about, musicSwatch(s.id), () => startMusic(s.id));
     t.dataset.music = s.id; t.classList.toggle("unavailable", !m.available); t.firstElementChild.disabled = !m.available;
@@ -1056,7 +1061,9 @@ function buildMusic() {
     b.onclick = () => { musicOpt.colors = c.colors; markMusic(); applyMusic(); };
     box.appendChild(b);
   });
-  $("#mOut").innerHTML = `<option value="">Whatever Windows plays on</option>` + m.outputs.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
+  $("#mOut").innerHTML = WEB
+    ? (SOUND.share ? `<option value="">A tab or the screen, shared with this page</option>` : "") + (SOUND.mic ? `<option value="${MIC}">The microphone</option>` : "")
+    : `<option value="">Whatever Windows plays on</option>` + m.outputs.map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("");
   musicSeen = "";
 }
 function markMusic() {
@@ -1460,7 +1467,6 @@ $("#mSens").oninput = e => {  // while it is dragged: often enough to hear the d
   clearTimeout(sensTimer); sensTimer = setTimeout(() => { sensTimer = null; applyMusic(); }, 120);
 };
 $("#mOut").onchange = e => { musicOpt.device = e.target.value || null; applyMusic(); };
-$("#mGetApp").onclick = getApp;
 $("#gStop").onclick = () => post("/api/mode", { mode: "play" });  // back to the list of songs
 $("#gMore").onclick = $("#gLess").onclick = () => {
   songMore = !songMore; renderSong(state);
