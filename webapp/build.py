@@ -68,8 +68,8 @@ FEATURES = [
     ("Songs", "Open a MIDI file and practise it: the notes fall onto the keys, the keys to play light up, "
               "and the song waits for you or runs at tempo."),
     ("Light up what I play", "The keys you press light up, on top of whatever is showing."),
-    ("Music (in the Windows app)", "The lights follow whatever music is playing on your computer: single notes, "
-                                   "the beat, or the spectrum like an equalizer."),
+    ("Music", "The lights follow the music that is playing: single notes, the beat, or the spectrum like an "
+              "equalizer. Share the tab that plays it with this page, or let the microphone listen."),
 ]
 
 ABOUT_CSS = """

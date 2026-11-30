@@ -1,7 +1,8 @@
 // Afterglow in the browser.
 //
 // Loads Python (Pyodide) with the same kkleds package the desktop app uses,
-// connects the keyboard over WebHID and play-along over Web MIDI, keeps your
+// connects the keyboard over WebHID and play-along over Web MIDI, hears the music
+// for the Music tab (the sound of a tab or screen you share, or the microphone), keeps your
 // settings and saved looks in the browser (IndexedDB), and answers the page's
 // /api/... requests locally, so the page itself is the very same file as in the app.
 //
@@ -14,6 +15,10 @@
   window.KKLEDS_APP_URL = window.KKLEDS_APP_URL || "https://github.com/eliasehmann/afterglow-komplete-kontrol/releases/latest";
   const HAS_HID = "hid" in navigator;
   window.KKLEDS_NO_HID = !HAS_HID;  // the page then explains how to get a real keyboard lit
+  const MEDIA = navigator.mediaDevices || {};
+  // What the Music tab can listen to here: "share" (the sound of a tab or screen) and "mic".
+  window.KKLEDS_SOUND = { share: !!MEDIA.getDisplayMedia && !/Android|iPhone|iPad/i.test(navigator.userAgent), mic: !!MEDIA.getUserMedia };
+  const MIC = "Microphone";  // the "device" of the music mode that means the microphone
 
   const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/";
   // sha384 of pyodide.js at that address: the browser refuses the file if it was changed.
@@ -80,6 +85,9 @@
     hidDevice: () => (hid && hid.opened ? { vendorId: hid.vendorId, productId: hid.productId, productName: hid.productName } : null),
     sendReport: (id, data) => { pending.set(id, new Uint8Array(data)); pump(); },
     midiName: () => (midiInput ? midiInput.name : null),
+    audioSource: () => (sound ? { id: sound.id, name: sound.name, rate: sound.rate } : null),
+    audioRead: () => heard(),
+    audioStop: id => { if (sound && sound.id === id) stopSound(); },
   };
   function notify() { if (runtime) runtime.hid_changed(); }
   const listening = new WeakSet();
@@ -114,6 +122,96 @@
     midiInput.onmidimessage = m => { if (runtime) runtime.midi_message(Array.from(m.data)); };
   }
 
+  // ------------------------------------------------------------------ sound (the Music tab)
+  // A website can't simply hear the computer, but the browser can share the sound of a tab or
+  // of the whole screen with it, and there is the microphone. The sound is mixed to mono in
+  // an audio worklet and handed to the engine, which forgets it once it has looked at it.
+  // Nothing is recorded, played back or sent anywhere.
+  const TAP = `registerProcessor("afterglow-tap", class extends AudioWorkletProcessor {
+    constructor() { super(); this.buf = new Float32Array(512); this.n = 0; }
+    process(inputs) {
+      const ch = inputs[0];
+      if (!ch || !ch.length) return true;
+      const len = ch[0].length, scale = 1 / ch.length;
+      for (let i = 0; i < len; i++) {
+        let v = 0;
+        for (let c = 0; c < ch.length; c++) v += ch[c][i];
+        this.buf[this.n++] = v * scale;
+        if (this.n === this.buf.length) { this.port.postMessage(this.buf); this.buf = new Float32Array(512); this.n = 0; }
+      }
+      return true;
+    }
+  });`;
+  const PLAIN = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };  // music, not a phone call
+  let sound = null, soundIds = 0, lastStep = 0;
+
+  function heard() {  // everything since the last call, as one piece
+    if (!sound || !sound.chunks.length) return null;
+    const out = new Float32Array(sound.held);
+    let at = 0;
+    for (const c of sound.chunks) { out.set(c, at); at += c.length; }
+    sound.chunks = []; sound.held = 0;
+    return out;
+  }
+  function stopSound() {
+    const s = sound;
+    sound = null;
+    if (!s) return;
+    s.stream.getTracks().forEach(t => { t.onended = null; t.stop(); });
+    s.ctx.close().catch(() => {});
+  }
+  function soundError(text) { const e = new Error(text); e.friendly = true; return e; }
+  async function startSound(kind) {
+    let stream;
+    if (kind === "mic") {
+      if (!MEDIA.getUserMedia) throw soundError("This browser has no microphone to listen with.");
+      try { stream = await MEDIA.getUserMedia({ audio: PLAIN }); }
+      catch (e) { throw soundError("Allow the microphone in the browser, so the lights can follow what it hears."); }
+    } else {
+      if (!window.KKLEDS_SOUND.share) throw soundError("This browser can't share its sound. Choose the microphone under “Listen to”.");
+      try {
+        // The picture is asked for because browsers insist on it; it is thrown away at once.
+        stream = await MEDIA.getDisplayMedia({ video: true, audio: { ...PLAIN, suppressLocalAudioPlayback: false }, systemAudio: "include" });
+      } catch (e) { throw soundError("Nothing was shared, so there is nothing to listen to."); }
+      if (!stream.getAudioTracks().length) {
+        stream.getTracks().forEach(t => t.stop());
+        throw soundError("That was shared without its sound. Share a tab or the whole screen, and switch on “Also share audio” in the same pop-up.");
+      }
+      stream.getVideoTracks().forEach(t => { stream.removeTrack(t); t.stop(); });
+    }
+    let ctx;
+    try {
+      ctx = new AudioContext();
+      const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
+      try { await ctx.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+      if (ctx.state !== "running") await ctx.resume();
+      const tap = new AudioWorkletNode(ctx, "afterglow-tap", { numberOfInputs: 1, numberOfOutputs: 1 });
+      const mute = ctx.createGain();
+      mute.gain.value = 0;  // heard by the engine only: nothing is played back
+      ctx.createMediaStreamSource(stream).connect(tap).connect(mute).connect(ctx.destination);
+      const mine = { id: ++soundIds, kind, stream, ctx, rate: ctx.sampleRate, chunks: [], held: 0,
+                     name: kind === "mic" ? "the microphone" : "what you shared" };
+      tap.port.onmessage = e => {
+        if (sound !== mine) return;
+        mine.chunks.push(e.data); mine.held += e.data.length;
+        while (mine.held > mine.rate * 2) mine.held -= mine.chunks.shift().length;  // nobody listening: keep 2 seconds at most
+        // A tab in the background gets its timers slowed down to one a second, and that is where
+        // this page usually is while the music plays in another tab. The sound keeps arriving,
+        // so it drives the lights too.
+        if (runtime && performance.now() - lastStep > 28) stepNow();
+      };
+      // "Stop sharing" in the browser, the shared tab was closed, or the microphone was unplugged.
+      stream.getAudioTracks().forEach(t => { t.onended = () => { if (sound === mine) { stopSound(); if (runtime) runtime.audio_ended(); } }; });
+      stopSound();  // what was listened to before
+      sound = mine;
+    } catch (e) {
+      stream.getTracks().forEach(t => t.stop());
+      if (ctx) ctx.close().catch(() => {});
+      console.warn("no sound", e);
+      throw soundError("This browser couldn't listen to that sound.");
+    }
+  }
+
   // ------------------------------------------------------------------ storage (saved looks, scenes, settings)
   const syncfs = populate => new Promise((ok, fail) => py.FS.syncfs(populate, err => (err ? fail(err) : ok())));
 
@@ -126,6 +224,10 @@
       s.onload = ok; s.onerror = () => fail(new Error("Couldn't load " + src));
       document.head.appendChild(s);
     });
+  }
+  function stepNow() {  // let the engine send the next frame; it says how long it can wait for the one after
+    lastStep = performance.now();
+    try { return runtime.step(); } catch (e) { console.error(e); return 0.02; }
   }
   const ready = (async () => {
     await startCache();
@@ -151,9 +253,7 @@
     }
 
     (function loop() {
-      let next = 0.02;
-      try { next = runtime.step(); } catch (e) { console.error(e); }
-      setTimeout(loop, Math.max(4, next * 1000));
+      setTimeout(loop, Math.max(4, stepNow() * 1000));
     })();
     setInterval(() => syncfs(false).catch(() => {}), 3000);
     window.addEventListener("pagehide", () => syncfs(false).catch(() => {}));
@@ -185,6 +285,14 @@
       // a song hears the keyboard by itself; without a keyboard its notes are clicked on the drawing
       const now = JSON.parse(runtime.api("GET", "/api/state", "")).body;
       if (!now.dry_run) { try { await enableMidi(); } catch (e) { /* not allowed, or no MIDI: the drawing still works */ } }
+    }
+    if (path === "/api/mode" && JSON.parse(body || "{}").mode === "music") {
+      // the browser asks what to share (or for the microphone) the first time, and when the source changes
+      const kind = JSON.parse(body).device === MIC ? "mic" : "share";
+      if (!sound || sound.kind !== kind) {
+        try { await startSound(kind); }
+        catch (e) { return reply(400, { error: e.friendly ? e.message : "This browser couldn't listen to the sound." }); }
+      }
     }
     const res = JSON.parse(runtime.api(method, path + url.search, body));
     return reply(res.code, res.body);
