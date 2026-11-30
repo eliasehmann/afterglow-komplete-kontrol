@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+**New**
+- **Music on the website:** the Music tab now works in the browser too. Pick
+  a style and the browser asks what to share with the page: the tab that
+  plays the music, or the whole screen, with its sound. The microphone can
+  listen instead. Nothing is recorded or sent anywhere. The lights keep
+  following while the page's tab is in the background.
+
+**For developers**
+- The page's bridge has `audioSource()`, `audioRead()` and `audioStop(id)`;
+  `browser.WebSound` hands the sound to the engine as its `music_opener`.
+
 ## 1.3.0
 
 **New**

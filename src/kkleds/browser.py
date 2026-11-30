@@ -6,9 +6,12 @@ The same engine, scenes and profiles as the desktop app. The page's JavaScript
     bridge.hidDevice()          -> {vendorId, productId, productName} or null
     bridge.sendReport(id, data) -> queue a WebHID output report
     bridge.midiName()           -> name of the MIDI input in use, or null
+    bridge.audioSource()        -> {id, name, rate} of the sound the page is listening to, or null
+    bridge.audioRead()          -> the mono samples heard since the last call (floats), or null
+    bridge.audioStop(id)        -> stop listening to that sound
 
-and drives us by calling Runtime.step(), Runtime.api(), Runtime.hid_changed()
-and Runtime.midi_message(). Nothing here imports anything browser-specific at
+and drives us by calling Runtime.step(), Runtime.api(), Runtime.hid_changed(),
+Runtime.midi_message() and Runtime.audio_ended(). Nothing here imports anything browser-specific at
 module level, so it's testable in normal Python with a fake bridge.
 """
 
@@ -94,21 +97,70 @@ class WebMidiPort:
         self.queue = []
 
 
+NO_SOUND = "Share a tab or the screen with its sound, or allow the microphone, to let the lights follow the music."
+
+
+class WebSound:
+    """What the page hears (a shared tab or screen, or the microphone), for the lights that follow
+    the music. Looks like audio.Listener to the engine; the page captures, we collect."""
+
+    def __init__(self, runtime, source):
+        self.runtime = runtime
+        self.id = source.id
+        self.name = str(source.name)
+        self.rate = float(source.rate)
+
+    @property
+    def alive(self) -> bool:
+        now = self.runtime.bridge.audioSource()
+        return now is not None and now.id == self.id
+
+    def read(self) -> List[float]:
+        data = self.runtime.bridge.audioRead() if self.alive else None
+        if data is None:
+            return []
+        if hasattr(data, "to_py"):
+            data = data.to_py()
+        return data.tolist() if hasattr(data, "tolist") else list(data)
+
+    def close(self) -> None:
+        # Only the listener in use lets go of the sound: the engine opens the next one before it closes the last.
+        if self.runtime.sound is self:
+            self.runtime.sound = None
+            self.runtime.bridge.audioStop(self.id)
+
+
 class Runtime:
     def __init__(self, bridge, settings_file=SETTINGS_FILE):
         self.bridge = bridge
         self.port: Optional[WebMidiPort] = None
         self.inbox: List[bytes] = []  # the keyboard's button reports, for shortcuts
+        self.sound: Optional[WebSound] = None  # what the Music tab listens to
         first_visit = not Path(settings_file).exists()
+        # A visit that ended following the music: listening needs a click in the browser, so the
+        # look from before the music comes back instead (see below).
+        before_music = None
+        try:
+            saved = json.loads(Path(settings_file).read_text(encoding="utf-8"))
+            if saved["mode"]["mode"] == "music":
+                before_music = saved.get("last_static") or {"mode": "off"}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         # Until a keyboard is connected the engine runs in preview mode: everything works on
         # the page's drawing. That is also all there is in browsers without WebHID.
         self.engine = Engine(load_registry(), dry_run=bridge.hidDevice() is None, settings_file=settings_file,
-                             device_factory=self._open_device, play_opener=self._open_play)
+                             device_factory=self._open_device, play_opener=self._open_play,
+                             music_opener=self._open_music)
         # Play-along needs a MIDI permission click in the browser, so it starts off.
         self.engine.play["enabled"] = False
         self.engine.play_error = None
         if first_visit:  # show what it does straight away instead of a dark keyboard
             self.engine.set_mode({"mode": "scene", "scene": FIRST_SCENE})
+        elif before_music is not None and self.engine.mode.get("mode") == "off":
+            try:
+                self.engine.set_mode(before_music)
+            except (ValueError, TypeError, AttributeError):
+                pass
 
     # -- keyboard -------------------------------------------------------------
     def _open_device(self, registry, requested, path):
@@ -150,6 +202,25 @@ class Runtime:
         msg = parse_midi([int(x) for x in data])
         if msg is not None and self.port is not None and self.engine._play is not None:
             self.port.queue.append(msg)
+
+    # -- following the music --------------------------------------------------------
+    def _open_music(self, device):
+        source = self.bridge.audioSource()
+        if source is None:
+            raise EngineError(NO_SOUND)
+        self.sound = WebSound(self, source)
+        return self.sound
+
+    def _leave_music(self) -> None:
+        try:
+            self.engine.set_mode(self.engine.last_static)
+        except ValueError:
+            self.engine.set_mode({"mode": "off"})
+
+    def audio_ended(self) -> None:
+        """The sharing was stopped in the browser, or the microphone went away."""
+        if self.engine.mode.get("mode") == "music":
+            self._leave_music()
 
     # -- driving ----------------------------------------------------------------
     def step(self) -> float:
